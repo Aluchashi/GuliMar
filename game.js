@@ -27,23 +27,66 @@
     (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   if (IS_TOUCH) document.body.classList.add('touch');
 
+  // ---------- Characters & names (from characters.js) ----------
+  const CHARACTERS = Array.isArray(window.GULI_CHARACTERS) ? window.GULI_CHARACTERS.slice() : [];
+  const NAMES = Array.isArray(window.GULI_NAMES) && window.GULI_NAMES.length ? window.GULI_NAMES.slice() : ['কালু'];
+  const DEFAULT_CHAR = 'durjoy';
+  if (!CHARACTERS.length) {
+    CHARACTERS.push({
+      id: 'durjoy', nameBn: 'দুর্জয়', nameEn: 'Durjoy', hat: 'headband', scale: 1, tagline: '',
+      colors: { primary: '#C93636', secondary: '#3F7D7E', accent: '#E0A93B', skin: '#C8905A' },
+      melee: { nameBn: 'গুলতি', sprite: 'melee_slingshot' },
+      lines: { kill: ['গুলিমার!'], die: ['আবার আসছি!'] },
+      drawOrder: null, secondary: [], art: null,
+    });
+  }
+  function charById(id) {
+    for (const c of CHARACTERS) if (c.id === id) return c;
+    return CHARACTERS[0];
+  }
+
+  // Name rules: Bangla conjuncts count as one character (grapheme cluster), max 12.
+  const SEGMENTER = (typeof Intl !== 'undefined' && Intl.Segmenter) ? new Intl.Segmenter('bn', { granularity: 'grapheme' }) : null;
+  function graphemes(str) {
+    if (SEGMENTER) { const out = []; for (const s of SEGMENTER.segment(str)) out.push(s.segment); return out; }
+    return Array.from(str);
+  }
+  function cleanName(raw) {
+    let s = String(raw == null ? '' : raw)
+      .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '')
+      .replace(/[^\u0980-\u09FFA-Za-z0-9 ]/g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/^\s+/, '');
+    const g = graphemes(s);
+    if (g.length > 12) s = g.slice(0, 12).join('');
+    return s.replace(/\s+$/, '');
+  }
+  function randomName() { return NAMES[Math.floor(Math.random() * NAMES.length)]; }
+
   // ---------- Player profile / settings (saved in localStorage) ----------
-  const Settings = { nick: '', skin: 'rickshaw', bots: 3, muted: false, sens: 1 };
-  try { Object.assign(Settings, JSON.parse(localStorage.getItem('gulimar_profile') || '{}')); } catch (err) { /* ignore */ }
+  // Name and character live in guli.name and guli.character (validated on load).
+  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1 };
+  try {
+    const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
+    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens;
+  } catch (err) { /* ignore */ }
   Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
   Settings.bots = Math.max(2, Math.min(4, Math.round(Number(Settings.bots) || 3)));
   Settings.muted = !!Settings.muted;
+  try {
+    const savedName = cleanName(localStorage.getItem('guli.name') || '');
+    Settings.name = savedName || randomName();
+    const savedId = localStorage.getItem('guli.character');
+    Settings.character = (savedId && CHARACTERS.some((c) => c.id === savedId)) ? savedId : DEFAULT_CHAR;
+  } catch (err) { Settings.name = randomName(); Settings.character = DEFAULT_CHAR; }
   function saveProfile() {
-    try { localStorage.setItem('gulimar_profile', JSON.stringify(Settings)); } catch (err) { /* ignore */ }
+    try {
+      localStorage.setItem('guli.name', Settings.name);
+      localStorage.setItem('guli.character', Settings.character);
+      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens }));
+    } catch (err) { /* ignore */ }
   }
-
-  const SKINS = [
-    { id: 'rickshaw', name: 'রিকশাওয়ালা', color: '#ffc93c' },
-    { id: 'jele',     name: 'জেলে',       color: '#1fa9e0' },
-    { id: 'krishok',  name: 'কৃষক',       color: '#0b8f6a' },
-    { id: 'chhatro',  name: 'ছাত্র',       color: '#ff5d8f' },
-    { id: 'captain',  name: 'ক্যাপ্টেন',   color: '#f42a41' },
-  ];
+  saveProfile();
 
   // ---------- Weapons ----------
   // mag = ekbar reload-e koto guli, reserve = reload-er jonno baki guli (Infinity = shesh hoy na)
@@ -206,7 +249,7 @@
     ink: '#0b2a24', green: '#006a4e', greenLt: '#0b8f6a', red: '#f42a41',
     redDk: '#b3162a', yellow: '#ffc93c', pink: '#ff5d8f', blue: '#1fa9e0', cream: '#fff4dc',
   };
-  const FONT_DISP = '"Baloo Da 2", "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif';
+  const FONT_DISP = '"Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif';
   const FONT_BODY = '"Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif';
 
   // Cream panel with ink outline and one hard poster shadow.
@@ -462,7 +505,7 @@
 
   function makeFighter(name, color, isPlayer, sp) {
     return {
-      name, color, isPlayer, skin: null,
+      name, color, isPlayer, charId: DEFAULT_CHAR, rig: makeRig(), bubble: null, lastLine: '',
       x: sp.x, y: sp.y, vx: 0, vy: 0, w: EW, h: EH,
       hp: 100, maxHp: 100,
       fuel: FUEL_MAX, fuelWait: 0,
@@ -505,23 +548,27 @@
 
   function newMatch(m) {
     map = m;
-    const skin = SKINS.find((s) => s.id === Settings.skin) || SKINS[0];
-    const pname = (Settings.nick || '').trim().slice(0, 12) || 'তুমি';
-    const player = makeFighter(pname, skin.color, true, m.spawns[0]);
-    player.skin = skin.id;
+    const pdef = charById(Settings.character);
+    const pname = cleanName(Settings.name) || randomName();
+    const player = makeFighter(pname, pdef.colors.accent, true, m.spawns[0]);
+    player.charId = pdef.id;
     resetLoadout(player);
-    const allBots = [
-      makeFighter('রিকশাওয়ালা', '#f42a41', false, m.spawns[2]),
-      makeFighter('জেলে', '#1fa9e0', false, m.spawns[3]),
-      makeFighter('কৃষক', '#0b8f6a', false, m.spawns[7]),
-      makeFighter('ক্যাপ্টেন', '#ff5d8f', false, m.spawns[5]),
-    ];
-    allBots[0].skin = 'band';
-    allBots[1].skin = 'cap';
-    allBots[2].skin = 'gamcha';
-    allBots[3].skin = 'cap';
-    const bots = allBots.slice(0, Settings.bots);
-    bots.forEach(resetLoadout);
+    // Bots: different characters (never the player's) and random names from the list.
+    const botChars = CHARACTERS.filter((c) => c.id !== pdef.id);
+    for (let i = botChars.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = botChars[i]; botChars[i] = botChars[j]; botChars[j] = tmp; }
+    const botNames = NAMES.slice();
+    for (let i = botNames.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = botNames[i]; botNames[i] = botNames[j]; botNames[j] = tmp; }
+    const botSpawns = [2, 3, 7, 5];
+    const bots = [];
+    for (let i = 0; i < Settings.bots; i++) {
+      const bdef = botChars[i % botChars.length];
+      let bname = cleanName(botNames[i % botNames.length]) || randomName();
+      if (bname === pname) bname = randomName();
+      const b = makeFighter(bname, bdef.colors.accent, false, m.spawns[botSpawns[i]]);
+      b.charId = bdef.id;
+      resetLoadout(b);
+      bots.push(b);
+    }
     const pickups = m.pickups.map((p) => ({
       x: p.x, y: p.y, w: 40, h: 40,
       weapon: randPick(PICKUP_WEAPONS),
@@ -529,7 +576,7 @@
     }));
     const kits = m.kits.map((k) => ({ x: k.x, y: k.y, active: true, timer: 0 }));
     state = {
-      time: MATCH_TIME, elapsed: 0, over: false,
+      time: MATCH_TIME, elapsed: 0, over: false, countdown: 3, cdShown: 4, goT: 0,
       map: m,
       player,
       fighters: [player, ...bots],
@@ -604,6 +651,7 @@
       return;
     }
     e.cooldown = def.cooldown;
+    if (e.rig) e.rig.recoil = 1;
     const ox = e.x + Math.cos(e.aim) * 24, oy = e.y - 6 + Math.sin(e.aim) * 24;
     for (let i = 0; i < def.pellets; i++) {
       const a = e.aim + (Math.random() - 0.5) * 2 * def.spread;
@@ -673,6 +721,7 @@
     if (f.dead) return;
     f.hp -= amount;
     f.hitFlash = 0.15;
+    if (f.rig) f.rig.flash = 0.08;
     if ((source && source.isPlayer) || f.isPlayer) Sound.play('hit');
     if (f.hp <= 0) kill(f, source, kind);
   }
@@ -682,17 +731,23 @@
     victim.deaths++;
     victim.respawnTimer = RESPAWN_TIME;
     victim.vx = 0; victim.vy = 0; victim.jetting = false; victim.hp = 0;
-    const lines = KILL_LINES[kind] || ['ধপাস!'];
-    let line, color = PAL.cream;
+    const vdef = charById(victim.charId);
+    const dieLine = randPick(vdef.lines.die);
+    victim.lastLine = dieLine;
+    victim.bubble = { text: dieLine, t: 0 };
+    let entry;
     if (killer && killer !== victim) {
       killer.kills++;
-      color = killer.color;
-      line = (killer.isPlayer ? 'তুমি' : killer.name) + '  »  ' + victim.name + '  —  ' + randPick(lines);
+      const kdef = charById(killer.charId);
+      const killLine = randPick(kdef.lines.kill);
+      killer.bubble = { text: killLine, t: 0 };
+      entry = { t: 0, kills: true, killer, victim, line: killLine, own: killer.isPlayer || victim.isPlayer, ownKill: killer.isPlayer };
       if (killer.isPlayer) Sound.play('kill');
     } else {
-      line = victim.name + ' — ' + randPick(lines);
+      entry = { t: 0, kills: true, killer: null, victim, text: randPick(KILL_LINES[kind] || ['ধপাস!']), own: victim.isPlayer, ownKill: false };
     }
-    addFeed(line, color);
+    state.feed.unshift(entry);
+    if (state.feed.length > 5) state.feed.pop();
   }
 
   function explode(x, y, owner, radius = 170, dmg = 70, kind = 'bajrapat') {
@@ -725,6 +780,12 @@
     f.dead = false; f.hitFlash = 0; f.jetting = false;
     f.grounded = false; f.blockedX = 0;
     f.aim = 0;
+    f.bubble = null;
+    if (f.rig) {
+      f.rig.deadT = 0; f.rig.spawnT = 0.7; f.rig.flash = 0; f.rig.recoil = 0; f.rig.meleeP = -1;
+      f.rig.slack[0] = f.rig.slack[1] = f.rig.slack[2] = f.rig.slack[3] = 0;
+      f.rig.slackV[0] = f.rig.slackV[1] = f.rig.slackV[2] = f.rig.slackV[3] = 0;
+    }
     resetLoadout(f);
   }
 
@@ -1082,12 +1143,30 @@
     state.shake = Math.max(0, state.shake - 55 * dt);
     for (const f of state.feed) f.t += dt;
     state.feed = state.feed.filter((f) => f.t < 5);
+    for (const f of state.fighters) {
+      if (f.bubble) { f.bubble.t += dt; if (f.bubble.t >= 1.5) f.bubble = null; }
+      updateRig(f, dt, charById(f.charId));
+    }
 
     if (state.over) {
       Sound.setJet(false);
       updateCamera(dt);
       return;
     }
+
+    // 3-2-1 countdown before the match starts. Gameplay values do not change.
+    if (state.countdown > 0) {
+      state.countdown -= dt;
+      const n = Math.ceil(state.countdown);
+      if (n !== state.cdShown) {
+        state.cdShown = n;
+        if (n >= 1 && n <= 3) Sound.play('click');
+      }
+      updateCamera(dt);
+      if (state.countdown <= 0) { state.countdown = 0; state.goT = 1.0; Sound.play('kill'); }
+      return;
+    }
+    if (state.goT > 0) state.goT -= dt;
 
     state.elapsed += dt;
     state.time -= dt;
@@ -1486,109 +1565,591 @@
     ctx.restore();
   }
 
-  function drawFighter(f) {
-    if (f.dead) return;
-    const flash = f.hitFlash > 0;
+  // =====================================================================
+  //  Character rig (cosmetic only). Placeholder parts are drawn in code.
+  //  PNG parts, pivots and portraits live in assets/characters/<id>/.
+  // =====================================================================
+  const RIG_ORDER = ['extras', 'jetpack', 'armBack', 'legBack', 'torso', 'head', 'headwear', 'legFront', 'armFront'];
 
-    ctx.save();
-    ctx.translate(f.x, f.y);
-    const back = Math.cos(f.aim) >= 0 ? -1 : 1;
+  function rrPath(c, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    c.beginPath(); c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
 
-    // Jetpack tank on the back
-    ctx.fillStyle = '#475569';
-    roundRect(back * 13 - 5, -13, 10, 24, 3); ctx.fill();
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(back * 13 - 5, -13, 10, 5);
+  function fillStroke(c, fill, ink, lw) {
+    c.fillStyle = fill; c.fill();
+    c.strokeStyle = ink; c.lineWidth = lw; c.stroke();
+  }
 
-    // Jet flame
-    if (f.jetting) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.moveTo(back * 13 - 5, 12);
-      ctx.lineTo(back * 13 + 5, 12);
-      ctx.lineTo(back * 13, 30 + Math.random() * 10);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = '#fef3c7';
-      ctx.beginPath();
-      ctx.moveTo(back * 13 - 2, 12);
-      ctx.lineTo(back * 13 + 2, 12);
-      ctx.lineTo(back * 13, 22 + Math.random() * 6);
-      ctx.closePath(); ctx.fill();
+  // Capsule limb with an ink outline.
+  function limb(c, x1, y1, x2, y2, w, fill, ink) {
+    c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+    c.strokeStyle = ink; c.lineWidth = w + 2.4; c.stroke();
+    c.strokeStyle = fill; c.lineWidth = w; c.stroke();
+  }
+
+  // Back limbs get a light ink wash so they read as "behind".
+  function limbBack(c, x1, y1, x2, y2, w, fill, ink) {
+    limb(c, x1, y1, x2, y2, w, fill, ink);
+    c.globalAlpha = 0.18;
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2);
+    c.strokeStyle = ink; c.lineWidth = w; c.stroke();
+    c.globalAlpha = 1;
+  }
+
+  function wrapPi(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  // Lazy art probe. Missing files fall back to placeholder art with one warning.
+  function ensureArt(def) {
+    if (def._art) return def._art;
+    const st = { ready: false, warned: false, imgs: {}, pivots: null, extraStr: '' };
+    def._art = st;
+    if (def.art && def.art.parts && def.art.parts.extras) st.extraStr = '|' + def.art.parts.extras.join('|') + '|';
+    let total = 0, loaded = 0;
+    const done = () => {
+      loaded++;
+      if (loaded < total) return;
+      if (st.imgs.portrait && st.pivots) st.ready = true;
+      else if (!st.warned) { st.warned = true; console.warn('[GuliMar] Character art missing for "' + def.id + '". Using placeholder art.'); }
+    };
+    if (def.art && def.art.portrait) {
+      total++;
+      const im = new Image();
+      im.onload = () => { st.imgs.portrait = im; done(); };
+      im.onerror = () => { done(); };
+      im.src = def.art.portrait;
+    }
+    if (def.art && def.art.pivots && typeof fetch === 'function' && location.protocol !== 'file:') {
+      total++;
+      fetch(def.art.pivots)
+        .then((r) => { if (!r.ok) throw new Error('missing'); return r.json(); })
+        .then((j) => { st.pivots = j; done(); })
+        .catch(() => { done(); });
+    }
+    if (total === 0) {
+      st.warned = true;
+      console.warn('[GuliMar] Character art missing for "' + def.id + '". Using placeholder art.');
+    }
+    return st;
+  }
+
+  // ---------- Rig state ----------
+  function makeRig() {
+    return {
+      t: Math.random() * 10, anim: 'idle', runPh: Math.random() * 4,
+      blinkT: 1.5 + Math.random() * 2.5, blink: 0,
+      meleeP: -1, recoil: 0, flash: 0, deadT: 0, spawnT: 0,
+      slack: [0, 0, 0, 0], slackV: [0, 0, 0, 0],
+    };
+  }
+
+  // Spring-damper follow for loose cloth, hair tails and hanging items (slack[0], slack[1]).
+  function rigSprings(r, dt, def, ax, ay, jet) {
+    const sec = (def && def.secondary && def.secondary[0]) || null;
+    const k = 58 * (((sec && sec.stiffness) || 0.2) / 0.2);
+    const damp = 8.6 * (((sec && sec.damping) || 0.8) / 0.8);
+    const tg0 = ax * 0.9 + ay * 0.35, tg1 = ax * 0.5 - ay * 0.5 + jet * 0.35;
+    r.slackV[0] += ((tg0 - r.slack[0]) * k - r.slackV[0] * damp) * dt; r.slack[0] += r.slackV[0] * dt;
+    r.slackV[1] += ((tg1 - r.slack[1]) * k - r.slackV[1] * damp) * dt; r.slack[1] += r.slackV[1] * dt;
+    if (r.slack[0] > 1.4) r.slack[0] = 1.4; else if (r.slack[0] < -1.4) r.slack[0] = -1.4;
+    if (r.slack[1] > 1.4) r.slack[1] = 1.4; else if (r.slack[1] < -1.4) r.slack[1] = -1.4;
+  }
+
+  function updateRig(f, dt, def) {
+    const r = f.rig;
+    if (!r) return;
+    r.t += dt;
+    r.blinkT -= dt;
+    if (r.blinkT <= 0) { r.blink = 0.13; r.blinkT = 2.2 + Math.random() * 2.8; }
+    if (r.blink > 0) r.blink -= dt;
+    if (r.flash > 0) r.flash -= dt;
+    if (r.recoil > 0) r.recoil = Math.max(0, r.recoil - dt * 10);
+    if (r.spawnT > 0) r.spawnT -= dt;
+    if (f.meleeSwing > 0) r.meleeP = 1 - f.meleeSwing / 0.18;
+    else if (r.meleeP >= 0) { r.meleeP += dt * 4.5; if (r.meleeP > 1.2) r.meleeP = -1; }
+
+    let anim = 'idle';
+    if (f.dead) anim = 'death';
+    else if (f.jetting) anim = 'fly';
+    else if (!f.grounded) anim = 'jump';
+    else if (Math.abs(f.vx) > 45) anim = 'run';
+    if (state && state.countdown > 0 && !f.forceAnim) anim = 'idle';
+    r.anim = anim;
+
+    if (anim === 'death') r.deadT += dt; else if (!f.dead) r.deadT = 0;
+    if (anim === 'run') r.runPh += dt * (7 + 9 * Math.min(1, Math.abs(f.vx) / MOVE_MAX));
+    else r.runPh += dt * 1.5;
+
+    rigSprings(r, dt, def,
+      clamp(-(f.vx || 0) / 330, -1, 1),
+      clamp((f.vy || 0) / 700, -1, 1),
+      f.jetting ? 1 : 0);
+  }
+
+  // ---------- Melee props (placeholder shapes; cosmetic only) ----------
+  function drawMeleeProp(c, sprite, flash, t) {
+    const ink = PAL.ink;
+    const W = flash ? '#ffffff' : null;
+    const f = (col) => (W || col);
+    switch (sprite) {
+      case 'melee_slingshot':
+        rrPath(c, 0, -1.6, 8, 3.2, 1.4); fillStroke(c, f('#9a6234'), ink, 1.2);
+        c.save(); c.translate(7, 0); c.rotate(-0.5); rrPath(c, 0, -1.5, 8, 3, 1.4); fillStroke(c, f('#9a6234'), ink, 1.2); c.restore();
+        c.save(); c.translate(7, 0); c.rotate(0.5); rrPath(c, 0, -1.5, 8, 3, 1.4); fillStroke(c, f('#9a6234'), ink, 1.2); c.restore();
+        c.strokeStyle = f('#3d2b20'); c.lineWidth = 1.1; c.beginPath(); c.moveTo(14, -3.6); c.lineTo(16, 3.6); c.stroke();
+        c.fillStyle = f('#3d2b20'); c.beginPath(); c.arc(16, 0, 1.6, 0, Math.PI * 2); c.fill();
+        break;
+      case 'melee_ramdao':
+        rrPath(c, 0, -1.4, 7, 2.8, 1.2); fillStroke(c, f('#1f1f22'), ink, 1.1);
+        c.beginPath(); c.moveTo(6, -1.4); c.quadraticCurveTo(15, -7, 19, -1); c.quadraticCurveTo(13, 1.6, 6, 1.4); c.closePath(); fillStroke(c, f('#c9ced4'), ink, 1.2);
+        c.fillStyle = f('#D6A23A'); c.beginPath(); c.arc(6, 0, 1.7, 0, Math.PI * 2); c.fill();
+        break;
+      case 'melee_horn':
+        c.beginPath(); c.moveTo(0, -2); c.lineTo(12, -6.5); c.lineTo(18, -4.5); c.lineTo(18, 4.5); c.lineTo(12, 6.5); c.lineTo(0, 2); c.closePath(); fillStroke(c, f('#D6A23A'), ink, 1.2);
+        c.fillStyle = f('#B8272D'); c.beginPath(); c.arc(20.5, 0, 4.6, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+        break;
+      case 'melee_torch':
+        rrPath(c, 0, -2.6, 14, 5.2, 2); fillStroke(c, f('#4a4d55'), ink, 1.2);
+        c.fillStyle = f('#D9A430'); c.fillRect(11.5, -2.6, 2.2, 5.2);
+        c.fillStyle = f(PAL.yellow); c.beginPath(); c.arc(18, 0, 4.4, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+        c.fillStyle = f(PAL.cream); c.beginPath(); c.arc(18, 0, 2, 0, Math.PI * 2); c.fill();
+        break;
+      case 'melee_cane':
+        rrPath(c, 0, -1.6, 19, 3.2, 1.5); fillStroke(c, f('#8a5a33'), ink, 1.2);
+        rrPath(c, 17, -2.1, 4, 4.2, 1.4); fillStroke(c, f('#D8A93A'), ink, 1.1);
+        break;
+      case 'melee_axe':
+        rrPath(c, 0, -1.5, 17, 3, 1.4); fillStroke(c, f('#6b4a2e'), ink, 1.2);
+        c.beginPath(); c.moveTo(13, -1.5); c.quadraticCurveTo(17, -10, 24, -8); c.quadraticCurveTo(21, -1, 24, 8); c.quadraticCurveTo(16, 9, 13, 1.5); c.closePath(); fillStroke(c, f('#9AA0A6'), ink, 1.3);
+        c.fillStyle = f('#3A3A3C'); c.fillRect(12.4, -2, 2.4, 4);
+        break;
+      case 'melee_stick':
+        c.strokeStyle = ink; c.lineWidth = 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(0, 0); c.lineTo(18, 0); c.stroke();
+        c.strokeStyle = f('#5b3a22'); c.lineWidth = 2.2; c.beginPath(); c.moveTo(0, 0); c.lineTo(18, 0); c.stroke();
+        c.beginPath(); c.arc(19, -2, 2.2, Math.PI * 0.5, Math.PI * 1.6); c.stroke();
+        break;
+      case 'melee_sickle':
+        rrPath(c, 0, -1.4, 7, 2.8, 1.2); fillStroke(c, f('#8a5a33'), ink, 1.1);
+        c.beginPath(); c.moveTo(6, -1.4); c.quadraticCurveTo(16, -6, 20, 2); c.quadraticCurveTo(12, 4.6, 6, 1.4); c.closePath(); fillStroke(c, f('#b8bec4'), ink, 1.2);
+        break;
+      case 'melee_hilsa':
+        c.beginPath(); c.ellipse(10, 0, 8.4, 4.2, 0, 0, Math.PI * 2); fillStroke(c, f('#AEB4BB'), ink, 1.2);
+        c.beginPath(); c.moveTo(2.5, 0); c.lineTo(-2.6, -3.6); c.lineTo(-1.6, 0); c.lineTo(-2.6, 3.6); c.closePath(); fillStroke(c, f('#8f979f'), ink, 1.1);
+        c.fillStyle = ink; c.beginPath(); c.arc(15.4, -0.8, 0.9, 0, Math.PI * 2); c.fill();
+        break;
+      case 'melee_ektara':
+        c.strokeStyle = ink; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.moveTo(0, 0); c.lineTo(15, 0); c.stroke();
+        c.strokeStyle = f('#b98445'); c.lineWidth = 1.6; c.beginPath(); c.moveTo(0, 0); c.lineTo(15, 0); c.stroke();
+        c.fillStyle = f('#E8821E'); c.beginPath(); c.ellipse(17, 1.8, 4.6, 5.4, 0, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+        break;
+      case 'melee_trunk':
+        rrPath(c, 1, -5.6, 17, 11.2, 1.8); fillStroke(c, f('#5E7A82'), ink, 1.4);
+        c.fillStyle = f('#D4A23A'); c.fillRect(1, -5.6, 3, 11.2); c.fillRect(15, -5.6, 3, 11.2);
+        c.strokeStyle = ink; c.lineWidth = 1.4; c.beginPath(); c.arc(9.5, -5.6, 3.2, Math.PI, Math.PI * 2); c.stroke();
+        break;
+      case 'melee_kettle':
+        c.beginPath(); c.moveTo(4, -1); c.lineTo(10, -4.4); c.lineTo(13, 2); c.lineTo(10, 4.6); c.closePath(); fillStroke(c, f('#A9ADB0'), ink, 1.1);
+        c.fillStyle = f('#A9ADB0'); c.beginPath(); c.ellipse(11, 1.6, 5.6, 5.4, 0, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+        c.strokeStyle = ink; c.lineWidth = 1.4; c.beginPath(); c.arc(11, 1.6, 7.6, Math.PI * 0.9, Math.PI * 1.85); c.stroke();
+        break;
+      default:
+        rrPath(c, 0, -1.6, 15, 3.2, 1.4); fillStroke(c, f('#b45309'), ink, 1.2);
+    }
+  }
+
+  // ---------- Head + headwear (also used for portraits) ----------
+  function drawHeadAndHat(c, def, t, blink, slack, flash) {
+    const col = def.colors, ink = PAL.ink;
+    const P = flash ? '#ffffff' : col.primary, S = flash ? '#ffffff' : col.skin;
+    const AC = flash ? '#ffffff' : col.accent, SE = flash ? '#ffffff' : col.secondary;
+    const hat = def.hat || 'none';
+    const a = slack * 0.55 + Math.sin(t * 8) * 0.12;
+    const hair = flash ? '#ffffff' : '#2a1c14';
+
+    // ---- shapes behind the head / face ----
+    if (hat === 'hood') {
+      c.beginPath(); c.arc(-1.0, -0.4, 8.7, 0, Math.PI * 2); fillStroke(c, flash ? '#ffffff' : '#2f3340', ink, 1.5);
+    } else if (hat === 'tallhood') {
+      c.beginPath(); c.arc(0, -0.6, 8.3, 0, Math.PI * 2); fillStroke(c, P, ink, 1.5);
+      c.beginPath(); c.moveTo(-5.5, -5.5); c.quadraticCurveTo(-2, -12.5, 1.5, -13.2); c.quadraticCurveTo(5.5, -9.5, 6.2, -5.2); c.closePath(); fillStroke(c, P, ink, 1.4);
+      c.save(); c.translate(1.2, -12); c.rotate(a * 0.8);
+      c.beginPath(); c.moveTo(-2.4, 0.4); c.quadraticCurveTo(-3.4, -3.6, 0, -4.4); c.quadraticCurveTo(2.4, -2, 1.8, 0.6); c.closePath(); fillStroke(c, P, ink, 1.2);
+      c.restore();
+    } else if (hat === 'bun') {
+      c.fillStyle = hair;
+      c.beginPath(); c.arc(-0.6, -2.2, 8.6, Math.PI * 0.85, Math.PI * 2.1); c.quadraticCurveTo(3, 1, 0, 3); c.closePath(); c.fill();
+      c.strokeStyle = ink; c.lineWidth = 1.4; c.stroke();
+      c.beginPath(); c.arc(-5.6, -7.6, 3.4, 0, Math.PI * 2); fillStroke(c, hair, ink, 1.3);
+      c.beginPath(); c.arc(-8.2, -1.2, 3.2, 0, Math.PI * 2); fillStroke(c, hair, ink, 1.3);
+    } else if (hat === 'bald') {
+      const white = flash ? '#ffffff' : '#e9e4da';
+      c.beginPath(); c.arc(-5.8, -2.2, 3.6, 0, Math.PI * 2); fillStroke(c, white, ink, 1.2);
+      c.beginPath(); c.arc(4.6, -4.8, 2.8, 0, Math.PI * 2); fillStroke(c, white, ink, 1.2);
+      c.beginPath(); c.arc(-4.4, -6.2, 2.6, 0, Math.PI * 2); fillStroke(c, white, ink, 1.2);
+    } else if (hat === 'japi') {
+      c.beginPath(); c.moveTo(-13.5, -4.2); c.lineTo(0, -12.6); c.lineTo(13.5, -4.2); c.quadraticCurveTo(0, -1.5, -13.5, -4.2); c.closePath(); fillStroke(c, AC, ink, 1.4);
+      c.strokeStyle = 'rgba(11,42,36,0.35)'; c.lineWidth = 0.8;
+      c.beginPath(); c.moveTo(-8, -6.2); c.lineTo(8, -6.2); c.stroke();
+      c.beginPath(); c.moveTo(-4, -8.4); c.lineTo(4, -8.4); c.stroke();
     }
 
-    // Legs
-    ctx.fillStyle = flash ? '#ffffff' : '#1e293b';
-    roundRect(-11, 10, 22, 13, 3); ctx.fill();
+    // ---- head ----
+    c.beginPath(); c.arc(0, 0, 6.8, 0, Math.PI * 2);
+    fillStroke(c, S, ink, 1.5);
 
-    // Torso
-    ctx.fillStyle = flash ? '#ffffff' : f.color;
-    roundRect(-12, -12, 24, 25, 6); ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.4)'; ctx.lineWidth = 2;
-    roundRect(-12, -12, 24, 25, 6); ctx.stroke();
-    ctx.fillStyle = 'rgba(255,255,255,0.35)';
-    ctx.fillRect(-11, 4, 22, 3);
-
-    // Head
-    ctx.fillStyle = flash ? '#ffffff' : '#e8b98c';
-    ctx.beginPath(); ctx.arc(0, -19, 9.5, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = flash ? '#ffffff' : f.color;
-    ctx.beginPath(); ctx.arc(0, -19, 9.5, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill();
-    const dir = Math.cos(f.aim) >= 0 ? 1 : -1;
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath(); ctx.arc(dir * 4, -18, 1.8, 0, Math.PI * 2); ctx.fill();
-
-    // Skin headwear (gamcha band, cap, hair tuft)
-    if (!flash) {
-      if (f.skin === 'rickshaw' || f.skin === 'gamcha') {
-        ctx.fillStyle = PAL.cream;
-        roundRect(-10, -29, 20, 7, 3); ctx.fill();
-        ctx.fillStyle = PAL.red;
-        ctx.fillRect(-10, -26, 20, 2);
-        if (f.skin === 'gamcha') { ctx.fillStyle = PAL.red; ctx.fillRect(-back * 10 - 3, -27, 5, 15); }
-      } else if (f.skin === 'cap' || f.skin === 'jele' || f.skin === 'captain') {
-        ctx.fillStyle = f.color;
-        ctx.beginPath(); ctx.arc(0, -21, 10, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = PAL.ink;
-        roundRect(dir * 3 - 2, -24, 13, 4, 2); ctx.fill();
-      } else if (f.skin === 'chhatro') {
-        ctx.fillStyle = PAL.ink;
-        ctx.beginPath(); ctx.arc(0, -27, 6, Math.PI, Math.PI * 2); ctx.closePath(); ctx.fill();
+    // ---- face ----
+    if (hat === 'tallhood') {
+      rrPath(c, -4.2, -2.4, 8.6, 4, 1.6); fillStroke(c, '#1b1b1d', ink, 1.2);
+      c.fillStyle = '#fff4dc';
+      c.beginPath(); c.arc(-1.5, -0.4, 1.15, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(2.3, -0.4, 1.15, 0, Math.PI * 2); c.fill();
+      c.fillStyle = ink;
+      c.beginPath(); c.arc(-1.1, -0.4, 0.6, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(2.7, -0.4, 0.6, 0, Math.PI * 2); c.fill();
+    } else {
+      if (blink > 0) {
+        c.strokeStyle = ink; c.lineWidth = 1.1; c.lineCap = 'round';
+        c.beginPath(); c.moveTo(1.6, -0.6); c.lineTo(4.4, -0.6); c.stroke();
+      } else {
+        c.fillStyle = ink; c.beginPath(); c.arc(3.1, -0.9, 1.25, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#ffffff'; c.beginPath(); c.arc(3.5, -1.3, 0.42, 0, Math.PI * 2); c.fill();
+      }
+      c.strokeStyle = ink; c.lineWidth = 1.1; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(1.5, -2.9); c.lineTo(4.8, -2.5); c.stroke();
+      if (hat === 'mask' || hat === 'wrap') {
+        rrPath(c, -5.4, 1.2, 12.4, 4.9, 2.2);
+        fillStroke(c, hat === 'mask' ? '#c9313a' : SE, ink, 1.2);
+      } else {
+        c.beginPath(); c.moveTo(2.4, 2.6); c.quadraticCurveTo(4, 3.6, 5.4, 2.4); c.stroke();
+      }
+      if (hat === 'bald') {
+        // round glasses + white moustache
+        c.strokeStyle = ink; c.lineWidth = 1;
+        c.beginPath(); c.arc(2.9, -0.8, 2.2, 0, Math.PI * 2); c.stroke();
+        c.fillStyle = 'rgba(255,255,255,0.35)'; c.fill();
+        c.strokeStyle = flash ? '#ffffff' : '#f1ede4'; c.lineWidth = 1.6;
+        c.beginPath(); c.moveTo(0.6, 2.2); c.quadraticCurveTo(2.6, 3.8, 4.8, 2.2); c.stroke();
       }
     }
 
-    // Gun or lathi swing
-    if (f.meleeSwing > 0) {
-      const q = 1 - f.meleeSwing / 0.18;
-      ctx.save();
-      ctx.translate(0, -6);
-      ctx.rotate(f.aim - 1.0 + q * 1.9);
-      ctx.fillStyle = '#b45309';
-      roundRect(6, -3, 46, 6, 3); ctx.fill();
-      ctx.fillStyle = '#f59e0b';
-      ctx.fillRect(48, -3, 6, 6);
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.translate(0, -6);
-      ctx.rotate(f.aim);
-      ctx.fillStyle = '#e2e8f0';
-      roundRect(4, -3.5, 28, 7, 2); ctx.fill();
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillRect(26, -2, 8, 4);
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(8, 2, 5, 6);
-      ctx.restore();
+    // ---- hat front ----
+    if (hat === 'headband' || hat === 'mask') {
+      rrPath(c, -7.2, -5.6, 14.6, 3.4, 1.6); fillStroke(c, P, ink, 1.3);
+      c.fillStyle = 'rgba(255,244,220,0.55)'; c.fillRect(-6.2, -4.8, 12.6, 0.9);
+      c.save(); c.translate(-6.4, -4.5); c.rotate(a);
+      rrPath(c, -7.2, -1.2, 7.6, 2.4, 1.1); fillStroke(c, P, ink, 1.1);
+      c.save(); c.rotate(0.5); rrPath(c, -5.8, -1, 6, 2.1, 1); fillStroke(c, P, ink, 1.1); c.restore();
+      c.restore();
+    } else if (hat === 'wrap') {
+      rrPath(c, -7.4, -6.6, 14.8, 5, 2.4); fillStroke(c, SE, ink, 1.3);
+      c.save(); c.translate(-6.6, -3.4); c.rotate(a);
+      rrPath(c, -7, -1.2, 7.4, 2.4, 1.1); fillStroke(c, SE, ink, 1.1);
+      c.restore();
+    } else if (hat === 'pagri') {
+      rrPath(c, -8.6, -8.2, 17.2, 7.4, 3.4); fillStroke(c, P, ink, 1.4);
+      c.strokeStyle = 'rgba(11,42,36,0.3)'; c.lineWidth = 0.9;
+      c.beginPath(); c.moveTo(-5.6, -4.8); c.quadraticCurveTo(0, -7.2, 6, -4.6); c.stroke();
+      c.fillStyle = AC; c.beginPath(); c.arc(0.6, -7.4, 1.9, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 0.9; c.stroke();
+    } else if (hat === 'pad') {
+      rrPath(c, -8, -8, 16, 5.8, 2.6); fillStroke(c, P, ink, 1.3);
+      c.fillStyle = 'rgba(255,244,220,0.6)'; c.fillRect(-6.6, -6.4, 13.2, 1);
+      c.fillRect(-1.2, -8, 1, 5.8);
+      c.fillStyle = AC; c.beginPath(); c.arc(6.4, -5.4, 1.5, 0, Math.PI * 2); c.fill();
+    } else if (hat === 'cap') {
+      rrPath(c, -6.8, -8.6, 13.6, 5, 2.5); fillStroke(c, SE, ink, 1.3);
+      rrPath(c, 3.4, -4.6, 6.4, 2, 1); fillStroke(c, SE, ink, 1.1);
+      c.strokeStyle = 'rgba(11,42,36,0.25)'; c.lineWidth = 0.8;
+      c.beginPath(); c.moveTo(-5, -6); c.lineTo(5, -6); c.stroke();
     }
-    ctx.restore();
+  }
 
-    // Name and health bar
-    const topY = f.y - f.h / 2 - 14;
-    label(f.name, f.x, topY - 6, '700 15px ' + FONT_BODY, f.isPlayer ? PAL.cream : f.color, PAL.ink, 4, 'center');
+  // ---------- Shared jetpack (code drawn, tinted with colors.accent) ----------
+  function drawJetpack(c, def, bob, baseY, anim, t, flash) {
+    const AC = flash ? '#ffffff' : def.colors.accent, ink = PAL.ink;
+    const y0 = -32.4 + bob * 0.85 + baseY, y1 = -15.2 + bob * 0.85 + baseY;
+    // nozzles
+    c.fillStyle = ink;
+    rrPath(c, -17.4, y1 - 1.2, 6.4, 4, 1.4); c.fill();
+    rrPath(c, -11.6, y1 - 1.2, 6.4, 4, 1.4); c.fill();
+    // animated flame
+    if (anim === 'fly') {
+      const fl = 10 + Math.sin(t * 42) * 2.6;
+      for (let k = 0; k < 2; k++) {
+        const fx = k === 0 ? -14.2 : -8.4;
+        const sway = Math.sin(t * 31 + k * 1.7) * 1.2;
+        c.fillStyle = '#ff9f43';
+        c.beginPath(); c.moveTo(fx - 2.9, y1 + 2.4); c.lineTo(fx + 2.9, y1 + 2.4); c.lineTo(fx + sway, y1 + 2.4 + fl); c.closePath(); c.fill();
+        c.fillStyle = PAL.yellow;
+        c.beginPath(); c.moveTo(fx - 1.9, y1 + 2.4); c.lineTo(fx + 1.9, y1 + 2.4); c.lineTo(fx + sway * 0.6, y1 + 2.4 + fl * 0.62); c.closePath(); c.fill();
+        c.fillStyle = PAL.cream;
+        c.beginPath(); c.moveTo(fx - 0.9, y1 + 2.4); c.lineTo(fx + 0.9, y1 + 2.4); c.lineTo(fx, y1 + 2.4 + fl * 0.32); c.closePath(); c.fill();
+      }
+    }
+    // two cylinders
+    for (let k = 0; k < 2; k++) {
+      const cx = k === 0 ? -17.6 : -11.8;
+      rrPath(c, cx, y0, 6.4, y1 - y0, 2.6); fillStroke(c, AC, ink, 1.5);
+      c.fillStyle = 'rgba(11,42,36,0.42)';
+      c.fillRect(cx + 0.8, y0 + (y1 - y0) * 0.26, 4.8, 1.5);
+      c.fillRect(cx + 0.8, y0 + (y1 - y0) * 0.7, 4.8, 1.5);
+      c.fillStyle = 'rgba(255,255,255,0.28)';
+      c.fillRect(cx + 1.1, y0 + 2, 1.3, (y1 - y0) - 4);
+    }
+  }
+
+  // ---------- Back extras (below the jetpack, lagging behind the body) ----------
+  function drawExtras(c, def, r, bob, baseY, P, AC, SE, flash) {
+    const st = ensureArt(def);
+    const ex = st.extraStr;
+    if (!ex) return;
+    const ink = PAL.ink;
+    const lag = r.slack[1];
+    c.save();
+    c.translate(-11.5, -29 + bob * 0.8 + baseY);
+    c.rotate(lag * 0.35);
+    if (ex.indexOf('/sack.') >= 0) {
+      rrPath(c, -10.5, -3, 12, 13.5, 5); fillStroke(c, flash ? '#ffffff' : '#b89a6a', ink, 1.5);
+      c.fillStyle = flash ? '#ffffff' : '#8f6f44'; c.fillRect(-8.5, 2.5, 4, 3); c.fillRect(-3.5, 6, 4, 3);
+      c.fillStyle = flash ? '#ffffff' : AC; c.beginPath(); c.arc(-7.5, -6.4, 3.2, 0, Math.PI * 2); c.fill(); c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+      c.fillStyle = flash ? '#ffffff' : '#f3ead2'; c.beginPath(); c.arc(-2, -7.6, 2.8, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.strokeStyle = ink; c.lineWidth = 0.8;
+      c.beginPath(); c.moveTo(-2, -7.6); c.lineTo(-2, -5.8); c.moveTo(-2, -7.6); c.lineTo(-0.8, -7.6); c.stroke();
+    } else if (ex.indexOf('/net.') >= 0) {
+      c.beginPath(); c.arc(-2, 0, 7.4, 0, Math.PI * 2); fillStroke(c, flash ? '#ffffff' : '#d9c79a', ink, 1.4);
+      c.strokeStyle = 'rgba(11,42,36,0.35)'; c.lineWidth = 0.8;
+      c.beginPath(); c.moveTo(-7, -3); c.lineTo(3, 3); c.moveTo(-4, -6); c.lineTo(4, 5); c.moveTo(-8, 1); c.lineTo(0, 6); c.stroke();
+    } else if (ex.indexOf('/umbrella.') >= 0) {
+      rrPath(c, -4.6, -8, 5.2, 23, 2.4); fillStroke(c, flash ? '#ffffff' : '#24272c', ink, 1.4);
+      c.fillStyle = flash ? '#ffffff' : AC; c.fillRect(-4.6, -2, 5.2, 2);
+      c.strokeStyle = ink; c.lineWidth = 1.6; c.beginPath(); c.arc(-2, 15.4, 2.2, 0, Math.PI); c.stroke();
+    } else if (ex.indexOf('/shawl.') >= 0) {
+      rrPath(c, -5.4, -4, 6, 20, 2.2); fillStroke(c, P, ink, 1.4);
+      c.fillStyle = AC; c.fillRect(-5.4, 8.5, 6, 1.8);
+    } else if (ex.indexOf('/gamcha.') >= 0) {
+      rrPath(c, -4.4, -3, 5, 11, 2); fillStroke(c, flash ? '#ffffff' : PAL.cream, ink, 1.3);
+      c.fillStyle = flash ? '#ffffff' : PAL.red; c.fillRect(-4.4, 1, 5, 1.6);
+    } else if (ex.indexOf('/tray.') >= 0) {
+      rrPath(c, -7, 4, 12, 2.6, 1.2); fillStroke(c, flash ? '#ffffff' : '#9aa0a4', ink, 1.2);
+      c.fillStyle = flash ? '#ffffff' : PAL.cream;
+      for (let k = 0; k < 3; k++) c.fillRect(-6 + k * 3.6, 1, 2.4, 3);
+      c.strokeStyle = 'rgba(255,255,255,0.75)'; c.lineWidth = 0.9;
+      c.beginPath(); c.moveTo(-3, 0); c.quadraticCurveTo(-4, -2, -2.6, -3.4); c.stroke();
+    } else if (ex.indexOf('/shoulderCloth.') >= 0) {
+      rrPath(c, -4, -6, 8, 7, 2.4); fillStroke(c, P, ink, 1.3);
+    }
+    c.restore();
+  }
+
+  // ---------- Full layered character ----------
+  // r: rig state (see makeRig). zoom: 1 in game. ringCol: team ring under feet.
+  function drawCharacter(c, def, r, x, y, aim, zoom, ringCol) {
+    ensureArt(def);
+    const col = def.colors, ink = PAL.ink;
+    const facing = Math.cos(aim) >= 0 ? 1 : -1;
+    const flash = r.flash > 0;
+    const anim = r.anim, t = r.t, sl = r.slack;
+
+    let bob = 0, thF = 0, thB = 0, shF = 0.05, shB = 0.05, armSw = 0, rot = -0.001, lift = 0;
+    if (anim === 'run') {
+      bob = -Math.abs(Math.sin(r.runPh)) * 1.1;
+      const s = Math.sin(r.runPh);
+      thF = s * 0.75; thB = -s * 0.75;
+      shF = Math.max(0, -s) * 0.9 + 0.05; shB = Math.max(0, s) * 0.9 + 0.05;
+      armSw = -s * 0.5;
+    } else if (anim === 'fly') {
+      bob = Math.sin(t * 12) * 0.4;
+      thF = 0.55; shF = 0.95; thB = 0.9; shB = 0.8;
+      armSw = 0.35;
+    } else if (anim === 'jump') {
+      thF = 0.3; shF = 0.35; thB = -0.25; shB = 0.45;
+      armSw = -0.25;
+    } else if (anim === 'death') {
+      const q = Math.min(1, r.deadT / 0.4);
+      rot = -1.4 * q * q;
+      lift = Math.sin(q * Math.PI) * 3.5;
+      armSw = 0.8;
+      thF = 0.25; thB = -0.15;
+    } else {
+      bob = Math.sin(t * 2.4) * 0.55;
+      armSw = Math.sin(t * 2.4) * 0.06;
+    }
+
+    const aimL = wrapPi(facing > 0 ? aim : Math.PI - aim);
+    const tilt = clamp(Math.sin(aimL) * 0.16, -0.15, 0.15);
+
+    c.save();
+    c.translate(x, y);
+    c.scale(zoom, zoom);
+    if (ringCol) {
+      c.fillStyle = ringCol; c.strokeStyle = ink; c.lineWidth = 1.4;
+      c.beginPath(); c.ellipse(0, 0.6, 15, 4.2, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    }
+    // Respawn blink (cosmetic only).
+    if (r.spawnT > 0 && Math.floor(r.spawnT * 14) % 2 === 0) { c.restore(); return; }
+    const sc = def.scale || 1;
+    c.scale(facing * sc, sc);
+    if (rot !== -0.001) c.rotate(rot);
+
+    const P = flash ? '#ffffff' : col.primary;
+    const SE = flash ? '#ffffff' : col.secondary;
+    const AC = flash ? '#ffffff' : col.accent;
+    const SK = flash ? '#ffffff' : col.skin;
+    const SHOE = flash ? '#ffffff' : '#3d2b20';
+    const baseY = -lift;
+    const hipY = -19 + bob + baseY;
+    const shX = 0.8, shY = -31.8 + bob * 0.85 + baseY;
+    const headY = -39.6 + bob * 0.7 + baseY;
+
+    // Joints (2-bone FK, all in rig units)
+    const thighL = 9.5, shinL = 9.4;
+    const hipFx = 2.3, hipBx = -2.3;
+    const kFx = hipFx - Math.sin(thF) * thighL, kFy = hipY + Math.cos(thF) * thighL;
+    const fFx = kFx - Math.sin(thF + shF) * shinL, fFy = kFy + Math.cos(thF + shF) * shinL;
+    const kBx = hipBx - Math.sin(thB) * thighL, kBy = hipY + Math.cos(thB) * thighL;
+    const fBx = kBx - Math.sin(thB + shB) * shinL, fBy = kBy + Math.cos(thB + shB) * shinL;
+    // Front arm target
+    const q = r.meleeP;
+    const swinging = q >= 0;
+    let armA = aimL;
+    if (swinging) armA = aimL - 1.05 + Math.min(1, q) * 2.05 + Math.max(0, q - 1) * 0.6;
+    const rec = swinging ? 0 : (r.recoil || 0);
+    const eFx = shX + Math.cos(armA) * 6.8, eFy = shY + Math.sin(armA) * 6.8;
+    const hFx = eFx + Math.cos(armA) * (6.4 - rec * 1.9), hFy = eFy + Math.sin(armA) * (6.4 - rec * 1.9);
+    const backA = 1.72 + armSw + (anim === 'fly' ? 0.4 : 0);
+    const eBx = shX - 3.2 + Math.cos(backA) * 6.6, eBy = shY + Math.sin(backA) * 6.6;
+    const hBx = eBx + Math.cos(backA - 0.35) * 6.2, hBy = eBy + Math.sin(backA - 0.35) * 6.2;
+
+    const order = def.drawOrder || RIG_ORDER;
+    for (let i = 0; i < order.length; i++) {
+      const part = order[i];
+      if (part === 'extras') {
+        drawExtras(c, def, r, bob, baseY, P, AC, SE, flash);
+      } else if (part === 'jetpack') {
+        drawJetpack(c, def, bob, baseY, anim, t, flash);
+      } else if (part === 'armBack') {
+        limbBack(c, shX - 3.2, shY, eBx, eBy, 3.8, P, ink);
+        limb(c, eBx, eBy, hBx, hBy, 3.2, SK, ink);
+      } else if (part === 'legBack') {
+        limbBack(c, hipBx, hipY, kBx, kBy, 5.2, SE, ink);
+        limb(c, kBx, kBy, fBx, fBy, 4.6, SE, ink);
+        limb(c, fBx - 0.6, fBy, fBx + 3.4, fBy, 2.7, SHOE, ink);
+      } else if (part === 'torso') {
+        rrPath(c, -7.5, shY - 1.6, 15, hipY - shY + 4.2, 4.6); fillStroke(c, P, ink, 1.6);
+        // waist cloth
+        rrPath(c, -7.5 - 0.9, hipY - 3.2, 16.8, 6, 2.4); fillStroke(c, SE, ink, 1.4);
+        // chest accent
+        c.fillStyle = AC; c.beginPath(); c.arc(2.6, shY + 4.6, 1.3, 0, Math.PI * 2); c.fill();
+      } else if (part === 'head') {
+        c.save(); c.translate(0, headY); c.rotate(tilt);
+        drawHeadAndHat(c, def, t, r.blink, sl[0], flash);
+        c.restore();
+      } else if (part === 'legFront') {
+        limb(c, hipFx, hipY, kFx, kFy, 5.4, SE, ink);
+        limb(c, kFx, kFy, fFx, fFy, 4.8, SE, ink);
+        limb(c, fFx - 0.6, fFy, fFx + 3.6, fFy, 2.8, SHOE, ink);
+      } else if (part === 'armFront') {
+        limb(c, shX, shY, eFx, eFy, 4.2, P, ink);
+        limb(c, eFx, eFy, hFx, hFy, 3.5, SK, ink);
+        if (swinging) {
+          c.save(); c.translate(hFx, hFy); c.rotate(armA);
+          drawMeleeProp(c, def.melee && def.melee.sprite, flash, t);
+          c.restore();
+        } else {
+          c.save(); c.translate(hFx, hFy); c.rotate(armA - rec * 0.12);
+          rrPath(c, -2, -2.6, 21, 5.2, 2.2); fillStroke(c, flash ? '#ffffff' : '#d7e2dd', ink, 1.5);
+          rrPath(c, 17.5, -2.2, 6, 4.4, 1.6); fillStroke(c, flash ? '#ffffff' : '#8fa3a0', ink, 1.3);
+          rrPath(c, 3, 1.6, 4.2, 5, 1.4); fillStroke(c, flash ? '#ffffff' : '#5b6f6c', ink, 1.2);
+          if (rec > 0.55) {
+            c.fillStyle = PAL.yellow; c.beginPath(); c.arc(25, 0, 3.2 + rec * 1.6, 0, Math.PI * 2); c.fill();
+            c.fillStyle = PAL.cream; c.beginPath(); c.arc(25, 0, 1.5, 0, Math.PI * 2); c.fill();
+          }
+          c.restore();
+        }
+      }
+      // 'headwear' is drawn inside the head part (tilted and blinking together with it).
+    }
+    c.restore();
+  }
+
+  // ---------- Cached head portraits (HUD, kill feed, grid, results) ----------
+  const portraitCache = new Map();
+  function portraitCanvas(def, size) {
+    const key = def.id + ':' + size;
+    let cv = portraitCache.get(key);
+    if (cv) return cv;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv = document.createElement('canvas');
+    cv.width = Math.round(size * dpr);
+    cv.height = Math.round(size * dpr);
+    const c = cv.getContext('2d');
+    c.scale(dpr, dpr);
+    c.fillStyle = '#ffc93c';
+    c.beginPath(); c.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2); c.fill();
+    c.save();
+    c.beginPath(); c.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2); c.clip();
+    c.translate(size / 2, size * 0.56);
+    const s = size / 25;
+    c.scale(s, s);
+    drawHeadAndHat(c, def, 0, 0, 0, false);
+    c.restore();
+    portraitCache.set(key, cv);
+    return cv;
+  }
+
+  function drawFighter(f) {
+    const def = charById(f.charId);
+    if (f.dead && f.rig.deadT > 2.2) return;
+    drawCharacter(ctx, def, f.rig, f.x, f.y + f.h / 2, f.aim, 1, f.isPlayer ? PAL.blue : PAL.red);
+    if (f.dead) return;
+
+    // Name tag (display name) and health bar
+    const topY = f.y - f.h / 2 - 28;
+    label(f.name, f.x, topY - 8, '700 15px ' + FONT_BODY, f.isPlayer ? PAL.cream : f.color, PAL.ink, 4, 'center');
     const bw = 42, bx = f.x - bw / 2, by = topY;
     ctx.fillStyle = PAL.ink; ctx.fillRect(bx - 2, by - 2, bw + 4, 9);
     ctx.fillStyle = '#fff4dc'; ctx.fillRect(bx, by, bw, 5);
     ctx.fillStyle = f.hp > 50 ? PAL.greenLt : f.hp > 25 ? PAL.yellow : PAL.red;
     ctx.fillRect(bx, by, bw * Math.max(0, f.hp) / f.maxHp, 5);
+  }
+
+  // Speech bubble above the head (kill line / death line, about 1.5 s).
+  function drawBubble(f) {
+    const b = f.bubble;
+    if (!b) return;
+    const alpha = clamp((1.5 - b.t) / 0.3, 0, 1);
+    ctx.font = '700 16px ' + FONT_BODY;
+    ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(b.text).width;
+    const w = tw + 26, h = 32;
+    let by = f.y - f.h / 2 - 44;
+    let bx = f.x;
+    // Keep the bubble inside the camera view.
+    const camL = state.camera.x + 8, camR = state.camera.x + VIEW_W - 8;
+    if (bx - w / 2 < camL) bx = camL + w / 2;
+    if (bx + w / 2 > camR) bx = camR - w / 2;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = PAL.ink;
+    roundRect(bx - w / 2, by - h / 2 + 3, w, h, 12); ctx.fill();
+    ctx.fillStyle = PAL.cream;
+    roundRect(bx - w / 2, by - h / 2, w, h, 12); ctx.fill();
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
+    roundRect(bx - w / 2, by - h / 2, w, h, 12); ctx.stroke();
+    // tail
+    ctx.beginPath();
+    ctx.moveTo(bx - 7, by + h / 2 - 2); ctx.lineTo(bx, by + h / 2 + 9); ctx.lineTo(bx + 7, by + h / 2 - 2);
+    ctx.closePath(); ctx.fillStyle = PAL.cream; ctx.fill();
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(bx - 7, by + h / 2); ctx.lineTo(bx, by + h / 2 + 9); ctx.lineTo(bx + 7, by + h / 2); ctx.stroke();
+    ctx.fillStyle = PAL.ink;
+    ctx.fillText(b.text, bx - w / 2 + 13, by + 1);
+    ctx.globalAlpha = 1;
   }
 
   function drawBullets() {
@@ -1676,30 +2237,35 @@
     const p = state.player;
     ctx.textBaseline = 'middle';
 
-    // Health, fuel and kills panel
-    panel(16, 14, 300, 104);
+    // Health, fuel and kills panel, with the player's head portrait
+    panel(16, 14, 360, 104);
+    const pdef = charById(p.charId);
+    ctx.drawImage(portraitCanvas(pdef, 72), 26, 30, 72, 72);
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(62, 66, 36, 0, Math.PI * 2); ctx.stroke();
 
+    const BX = 108, BW = 236;
     const hpPct = clamp(p.hp / p.maxHp, 0, 1);
     ctx.fillStyle = 'rgba(11,42,36,0.14)';
-    roundRect(28, 26, 248, 28, 8); ctx.fill();
+    roundRect(BX, 26, BW, 28, 8); ctx.fill();
     if (hpPct > 0) {
       ctx.fillStyle = hpPct > 0.5 ? PAL.greenLt : hpPct > 0.25 ? PAL.yellow : PAL.red;
-      roundRect(28, 26, Math.max(10, 248 * hpPct), 28, 8); ctx.fill();
+      roundRect(BX, 26, Math.max(10, BW * hpPct), 28, 8); ctx.fill();
     }
-    label('প্রাণ', 38, 41, '700 16px ' + FONT_BODY, PAL.cream, PAL.ink, 4);
-    label(String(Math.max(0, Math.ceil(p.hp))), 266, 41, '800 24px ' + FONT_DISP, PAL.cream, PAL.ink, 4, 'right');
+    label('প্রাণ', BX + 10, 41, '700 16px ' + FONT_BODY, PAL.cream, PAL.ink, 4);
+    label(String(Math.max(0, Math.ceil(p.hp))), BX + BW - 12, 41, '800 24px ' + FONT_DISP, PAL.cream, PAL.ink, 4, 'right');
 
     const fuelPct = clamp(p.fuel / FUEL_MAX, 0, 1);
     ctx.fillStyle = 'rgba(11,42,36,0.14)';
-    roundRect(28, 62, 248, 18, 6); ctx.fill();
+    roundRect(BX, 62, BW, 18, 6); ctx.fill();
     if (fuelPct > 0) {
       ctx.fillStyle = PAL.yellow;
-      roundRect(28, 62, Math.max(8, 248 * fuelPct), 18, 6); ctx.fill();
+      roundRect(BX, 62, Math.max(8, BW * fuelPct), 18, 6); ctx.fill();
     }
-    label('জ্বালানি', 38, 72, '700 14px ' + FONT_BODY, PAL.ink, PAL.ink, 0);
+    label('জ্বালানি', BX + 10, 72, '700 14px ' + FONT_BODY, PAL.ink, PAL.ink, 0);
 
-    label('কিল', 30, 98, '700 17px ' + FONT_BODY, PAL.green, PAL.ink, 0);
-    label(String(p.kills), 86, 98, '800 24px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
+    label('কিল', BX + 4, 98, '700 17px ' + FONT_BODY, PAL.green, PAL.ink, 0);
+    label(String(p.kills), BX + 56, 98, '800 24px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
 
     // Timer and map name
     const mm = Math.floor(state.time / 60);
@@ -1709,21 +2275,53 @@
     label(tstr, VIEW_W / 2, 43, '800 34px ' + FONT_DISP, state.time <= 30 ? PAL.red : PAL.ink, PAL.ink, 0, 'center');
     label(map.name, VIEW_W / 2, 70, '700 15px ' + FONT_BODY, PAL.green, PAL.ink, 0, 'center');
 
-    // Kill feed
-    ctx.textAlign = 'right';
-    ctx.font = '700 16px ' + FONT_BODY;
-    let fy = 44;
+    // Kill feed: [portrait] killer name  ->  [portrait] victim name. Own kills and deaths are highlighted.
+    ctx.textBaseline = 'middle';
+    let fy = 46;
     for (const f of state.feed) {
       const alpha = clamp((5 - f.t) / 0.8, 0, 1);
       ctx.globalAlpha = alpha;
-      const tw = ctx.measureText(f.text).width;
-      ctx.fillStyle = 'rgba(11,42,36,0.88)';
-      roundRect(VIEW_W - 20 - tw - 30, fy - 18, tw + 30, 36, 12); ctx.fill();
-      ctx.fillStyle = f.color || PAL.yellow;
-      roundRect(VIEW_W - 20 - tw - 30, fy - 18, 8, 36, 4); ctx.fill();
-      ctx.fillStyle = PAL.cream;
-      ctx.fillText(f.text, VIEW_W - 32, fy + 1);
-      fy += 44;
+      if (f.kills) {
+        const vdef = charById(f.victim.charId);
+        const kdef = f.killer ? charById(f.killer.charId) : null;
+        ctx.font = '700 16px ' + FONT_BODY;
+        const vw = ctx.measureText(f.victim.name).width;
+        const kw = kdef ? ctx.measureText(f.killer.name).width : 0;
+        const PICO = 28, GAP = 6, MID = 26;
+        const total = (kdef ? PICO + GAP + kw + GAP + MID + GAP : 0) + PICO + GAP + vw + 22;
+        const right = VIEW_W - 16, left = right - total;
+        ctx.fillStyle = f.ownKill ? PAL.yellow : f.own ? PAL.redDk : 'rgba(11,42,36,0.9)';
+        roundRect(left, fy - 20, total, 40, 14); ctx.fill();
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.5;
+        roundRect(left, fy - 20, total, 40, 14); ctx.stroke();
+        const tc = f.own ? (f.ownKill ? PAL.ink : PAL.cream) : PAL.cream;
+        let x = left + 11;
+        ctx.textAlign = 'left';
+        if (kdef) {
+          ctx.drawImage(portraitCanvas(kdef, 26), x, fy - 13, PICO, PICO); x += PICO + GAP;
+          ctx.fillStyle = tc; ctx.fillText(f.killer.name, x, fy + 1); x += kw + GAP;
+          // small gun glyph
+          ctx.fillStyle = tc;
+          ctx.fillRect(x + 3, fy - 5, 16, 5);
+          ctx.fillRect(x + 5, fy, 4, 6);
+          ctx.fillRect(x + 17, fy - 3, 4, 2);
+          x += MID + GAP;
+        }
+        ctx.drawImage(portraitCanvas(vdef, 26), x, fy - 13, PICO, PICO); x += PICO + GAP;
+        ctx.fillStyle = tc; ctx.fillText(f.victim.name, x, fy + 1);
+        fy += 48;
+      } else {
+        ctx.font = '700 16px ' + FONT_BODY;
+        ctx.textAlign = 'right';
+        const tw = ctx.measureText(f.text).width;
+        ctx.fillStyle = 'rgba(11,42,36,0.88)';
+        roundRect(VIEW_W - 20 - tw - 30, fy - 18, tw + 30, 36, 12); ctx.fill();
+        ctx.fillStyle = f.color || PAL.yellow;
+        roundRect(VIEW_W - 20 - tw - 30, fy - 18, 8, 36, 4); ctx.fill();
+        ctx.fillStyle = PAL.cream;
+        ctx.fillText(f.text, VIEW_W - 32, fy + 1);
+        fy += 44;
+      }
     }
     ctx.globalAlpha = 1;
 
@@ -1784,12 +2382,18 @@
       label('A/D চলো · W/Space জেটপ্যাক · ক্লিক গুলি · Q হাতিয়ার · R রিলোড · F লাঠি · G বোমা · M শব্দ', VIEW_W / 2 + 60, VIEW_H - 15, '600 15px ' + FONT_BODY, PAL.cream, PAL.ink, 4, 'center');
     }
 
-    // Death message
+    // Small death card: portrait + name + the character's own die line
     if (p.dead) {
-      ctx.fillStyle = 'rgba(11,42,36,0.78)';
-      ctx.fillRect(0, VIEW_H / 2 - 66, VIEW_W, 132);
-      label('তুই মরে গেলি!', VIEW_W / 2, VIEW_H / 2 - 20, '800 48px ' + FONT_DISP, PAL.yellow, PAL.ink, 8, 'center');
-      label('আবার আসছিস ' + Math.max(0, p.respawnTimer).toFixed(1) + ' সেকেন্ডে...', VIEW_W / 2, VIEW_H / 2 + 30, '600 22px ' + FONT_BODY, PAL.cream, PAL.ink, 0, 'center');
+      const cw = 440, ch = 116, cx0 = VIEW_W / 2 - cw / 2, cy0 = VIEW_H / 2 - 170;
+      panel(cx0, cy0, cw, ch);
+      ctx.drawImage(portraitCanvas(pdef, 72), cx0 + 16, cy0 + 20, 72, 72);
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(cx0 + 52, cy0 + 56, 36, 0, Math.PI * 2); ctx.stroke();
+      label('তুই মরে গেলি!', cx0 + 102, cy0 + 24, '800 26px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
+      label(p.name, cx0 + 102, cy0 + 50, '700 18px ' + FONT_BODY, PAL.green, PAL.ink, 0);
+      const dl = p.lastLine || (pdef.lines && pdef.lines.die && pdef.lines.die[0]) || '';
+      label('“' + dl + '”', cx0 + 102, cy0 + 73, '600 16px ' + FONT_BODY, PAL.ink, PAL.ink, 0);
+      label('ফিরে আসছিস ' + Math.max(0, p.respawnTimer).toFixed(1) + ' সেকেন্ডে', cx0 + 102, cy0 + 96, '600 14px ' + FONT_BODY, '#3c5a52', PAL.ink, 0);
     }
   }
 
@@ -1832,7 +2436,33 @@
 
     ctx.restore();
 
+    for (const f of state.fighters) drawBubble(f);
     drawHUD();
+    drawCountdown();
+  }
+
+  // 3-2-1 countdown and the "গুলি মার!" banner
+  function drawCountdown() {
+    if (state.countdown > 0) {
+      const n = clamp(Math.ceil(state.countdown), 1, 3);
+      const frac = n - state.countdown;
+      const numBn = ['০', '১', '২', '৩'][n];
+      ctx.save();
+      ctx.translate(VIEW_W / 2, VIEW_H / 2 - 10);
+      const s = 1 + Math.max(0, 0.28 - frac) * 1.3;
+      ctx.scale(s, s);
+      ctx.fillStyle = 'rgba(11,42,36,0.62)';
+      roundRect(-92, -92, 184, 184, 40); ctx.fill();
+      ctx.strokeStyle = PAL.cream; ctx.lineWidth = 5;
+      roundRect(-92, -92, 184, 184, 40); ctx.stroke();
+      label(numBn, 0, 6, '800 120px ' + FONT_DISP, PAL.yellow, PAL.ink, 12, 'center');
+      ctx.restore();
+      label('তৈরি হও!', VIEW_W / 2, VIEW_H / 2 + 120, '700 30px ' + FONT_BODY, PAL.cream, PAL.ink, 6, 'center');
+    } else if (state.goT > 0) {
+      ctx.globalAlpha = Math.min(1, state.goT / 0.3);
+      label('গুলি মার!', VIEW_W / 2, VIEW_H / 2 - 10, '800 92px ' + FONT_DISP, PAL.yellow, PAL.ink, 12, 'center');
+      ctx.globalAlpha = 1;
+    }
   }
 
   // ---------- Menu and results ----------
@@ -2191,13 +2821,41 @@
       <div class="credit-text">
         <p><b>গুলিমার</b> — একটি দেশি জেটপ্যাক শুটার। ছাদ, লঞ্চ, সুন্দরবন আর রিকশা-আর্টের গল্প।</p>
         <p>কোড, আঁকা, শব্দ: সব Canvas আর WebAudio দিয়ে নিজে বানানো। কোনো ছবি বা অডিও ফাইল নেই।</p>
-        <p>ফন্ট: Baloo Da 2 আর Hind Siliguri (Google Fonts)।</p>
+        <p>ফন্ট: Hind Siliguri (বাংলা ও ইংরেজি, লোকাল ফাইল)।</p>
         <p>খেলার জন্য ধন্যবাদ!</p>
       </div>`);
   }
 
+  // ---------- Player chip on the main menu (portrait + saved name) ----------
+  let chipEl = null;
+  function showChip(on) {
+    if (on) {
+      if (!chipEl) {
+        chipEl = document.createElement('button');
+        chipEl.className = 'pchip';
+        chipEl.id = 'player-chip';
+        chipEl.type = 'button';
+        chipEl.title = 'নাম ও চরিত্র বদলাও';
+        chipEl.addEventListener('click', () => { uiSound(); openSelect(); });
+      }
+      chipEl.textContent = '';
+      chipEl.appendChild(portraitCanvas(charById(Settings.character), 40));
+      const nm = document.createElement('span');
+      nm.id = 'chip-name';
+      nm.textContent = Settings.name;
+      chipEl.appendChild(nm);
+      if (!chipEl.parentNode) document.body.appendChild(chipEl);
+      chipEl.style.display = '';
+    } else if (chipEl) {
+      chipEl.style.display = 'none';
+    }
+  }
+
   function showMenu() {
     state = null;
+    selectOpen = false;
+    cancelAnimationFrame(PV.raf);
+    clearTimeout(selCloseTimer);
     Sound.muted = Settings.muted;
     const cards = MAPS.map((m) => `
       <button class="map-card ${m.id === selectedMap.id ? 'sel' : ''}" data-map="${m.id}">
@@ -2205,8 +2863,6 @@
         <span class="mname">${escapeHtml(m.name)}</span>
         <span class="msub">${escapeHtml(m.sub)}</span>
       </button>`).join('');
-    const skinChips = SKINS.map((s) => `
-      <button class="chip ${s.id === Settings.skin ? 'on' : ''}" data-skin="${s.id}"><span class="cdot" style="background:${s.color}"></span>${escapeHtml(s.name)}</button>`).join('');
     const botChips = [2, 3, 4].map((n) => `
       <button class="chip ${n === Settings.bots ? 'on' : ''}" data-bots="${n}">${n}</button>`).join('');
     overlayBody.innerHTML = `
@@ -2220,14 +2876,6 @@
         </div>
         <div class="maps" id="map-pick">${cards}</div>
         <div class="setup">
-          <label class="field">
-            <span class="flabel">নাম</span>
-            <input id="nick" type="text" maxlength="12" placeholder="তুমি" value="${escapeHtml(Settings.nick || '')}" autocomplete="off" spellcheck="false" />
-          </label>
-          <div class="field">
-            <span class="flabel">চরিত্র</span>
-            <div class="chips" id="skin-pick">${skinChips}</div>
-          </div>
           <div class="field">
             <span class="flabel">বট</span>
             <div class="chips" id="bot-pick">${botChips}</div>
@@ -2261,17 +2909,6 @@
         document.querySelectorAll('#map-pick .map-card').forEach((x) => x.classList.toggle('sel', x === c));
       });
     });
-    const nick = document.getElementById('nick');
-    nick.addEventListener('input', () => { Settings.nick = nick.value.slice(0, 12); });
-    nick.addEventListener('change', saveProfile);
-    document.querySelectorAll('#skin-pick .chip').forEach((b) => {
-      b.addEventListener('click', () => {
-        uiSound();
-        Settings.skin = b.dataset.skin;
-        saveProfile();
-        document.querySelectorAll('#skin-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
-      });
-    });
     document.querySelectorAll('#bot-pick .chip').forEach((b) => {
       b.addEventListener('click', () => {
         uiSound();
@@ -2283,40 +2920,387 @@
     document.getElementById('help-btn').addEventListener('click', () => { uiSound(); openHelp(); });
     document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
     document.getElementById('credits-btn').addEventListener('click', () => { uiSound(); openCredits(); });
-    document.getElementById('start-btn').addEventListener('click', startGame);
+    document.getElementById('start-btn').addEventListener('click', () => { uiSound(); openSelect(); });
+    showChip(true);
+  }
+
+  // ---------- Name + Character select screen ----------
+  let selectOpen = false;
+  let selId = DEFAULT_CHAR;
+  let selCloseTimer = 0;
+  const PV = {
+    raf: 0, last: 0, t: 0, w: 640, h: 400, dpr: 1, c: null, def: null, mode: 'idle',
+    rig: makeRig(), f: { rig: null, vx: 0, vy: 0, grounded: true, jetting: false, dead: false, meleeSwing: 0, forceAnim: true },
+    pulseT: 0.25, grad: null, swipeX: 0, swipeY: 0,
+  };
+  PV.f.rig = PV.rig;
+
+  function openSelect() {
+    if (selectOpen) return;
+    selectOpen = true;
+    state = null;
+    clearTimeout(selCloseTimer);
+    showChip(false);
+    Sound.muted = Settings.muted;
+    selId = charById(Settings.character).id;
+    overlayBody.innerHTML = `
+      <div class="select" id="select-screen">
+        <div class="sel-title">তোমার নাম ও চরিত্র বেছে নাও</div>
+        <div class="sel-main">
+          <div class="sel-left">
+            <div class="cgrid" id="cgrid"></div>
+            <div class="namefield">
+              <label for="sel-name">তোমার নাম</label>
+              <input id="sel-name" type="text" placeholder="যেমন: কালু" autocomplete="off" spellcheck="false" />
+              <button class="btn sm alt" id="rnd-name" type="button">এলোমেলো নাম</button>
+            </div>
+          </div>
+          <div class="sel-right">
+            <div class="pv-wrap" id="pv-wrap"><canvas id="pv" width="640" height="400"></canvas></div>
+            <div class="anims" id="pv-anims">
+              <button class="abtn on" type="button" data-anim="idle">দাঁড়ানো</button>
+              <button class="abtn" type="button" data-anim="run">দৌড়</button>
+              <button class="abtn" type="button" data-anim="jump">লাফ</button>
+              <button class="abtn" type="button" data-anim="shoot">গুলি</button>
+              <button class="abtn" type="button" data-anim="melee">আঘাত</button>
+            </div>
+            <div class="info-card">
+              <div class="info-name" id="info-name"></div>
+              <div class="info-tag" id="info-tag"></div>
+              <div class="info-melee"><canvas id="info-melee" width="36" height="36"></canvas><span id="info-melee-name"></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="sel-actions">
+          <button class="btn alt" id="sel-back" type="button">ফিরে যাও</button>
+          <button class="btn alt" id="rnd-char" type="button">এলোমেলো চরিত্র</button>
+          <button class="btn" id="sel-start" type="button">শুরু করো</button>
+        </div>
+      </div>`;
+    overlay.classList.remove('hidden');
+
+    const grid = document.getElementById('cgrid');
+    for (const def of CHARACTERS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ccell' + (def.id === selId ? ' sel' : '');
+      b.dataset.id = def.id;
+      b.appendChild(portraitCanvas(def, 64));
+      const nm = document.createElement('span');
+      nm.className = 'cname';
+      nm.textContent = def.nameBn;
+      b.appendChild(nm);
+      b.addEventListener('click', () => { uiSound(); setSelChar(def.id); });
+      grid.appendChild(b);
+    }
+
+    const inp = document.getElementById('sel-name');
+    inp.value = Settings.name;
+    inp.addEventListener('input', () => {
+      const cleaned = cleanName(inp.value);
+      if (cleaned !== inp.value) inp.value = cleaned;
+    });
+    inp.addEventListener('blur', () => { inp.value = cleanName(inp.value); });
+    document.getElementById('rnd-name').addEventListener('click', () => {
+      uiSound();
+      let n = randomName();
+      for (let i = 0; i < 6 && n === inp.value; i++) n = randomName();
+      inp.value = n;
+    });
+    document.getElementById('rnd-char').addEventListener('click', () => {
+      uiSound();
+      if (CHARACTERS.length < 2) return;
+      let idx = CHARACTERS.indexOf(charById(selId));
+      idx = (idx + 1 + Math.floor(Math.random() * (CHARACTERS.length - 1))) % CHARACTERS.length;
+      setSelChar(CHARACTERS[idx].id);
+    });
+    document.getElementById('sel-back').addEventListener('click', goBack);
+    document.getElementById('sel-start').addEventListener('click', confirmSelect);
+    document.querySelectorAll('#pv-anims .abtn').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiSound();
+        PV.mode = b.dataset.anim;
+        document.querySelectorAll('#pv-anims .abtn').forEach((x) => x.classList.toggle('on', x === b));
+        PV.pulseT = 0.25; PV.rig.meleeP = -1; PV.rig.recoil = 0; PV.f.meleeSwing = 0;
+      });
+    });
+    // Swipe the preview left/right to switch character (touch and mouse drag).
+    const wrap = document.getElementById('pv-wrap');
+    wrap.addEventListener('pointerdown', (e) => { PV.swipeX = e.clientX; PV.swipeY = e.clientY; });
+    wrap.addEventListener('pointerup', (e) => {
+      const dx = e.clientX - PV.swipeX, dy = e.clientY - PV.swipeY;
+      if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) { uiSound(); stepChar(dx < 0 ? 1 : -1); }
+    });
+
+    PV.mode = 'idle';
+    setSelChar(selId, true);
+    startPreview();
+    const cur = grid.querySelector('.ccell.sel');
+    if (cur) cur.focus({ preventScroll: true });
+  }
+
+  function setSelChar(id, silent) {
+    const def = charById(id);
+    selId = def.id;
+    PV.def = def;
+    document.querySelectorAll('#cgrid .ccell').forEach((b) => {
+      const on = b.dataset.id === selId;
+      b.classList.toggle('sel', on);
+      if (on && !silent) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+    });
+    const nm = document.getElementById('info-name');
+    const tg = document.getElementById('info-tag');
+    const mn = document.getElementById('info-melee-name');
+    if (nm) nm.textContent = def.nameBn;
+    if (tg) tg.textContent = def.tagline;
+    if (mn) mn.textContent = 'হাতের অস্ত্র: ' + (def.melee ? def.melee.nameBn : '');
+    drawMeleeIcon(def);
+    PV.rig = makeRig();
+    PV.f.rig = PV.rig;
+  }
+
+  function stepChar(dir) {
+    if (CHARACTERS.length < 2) return;
+    const i = CHARACTERS.indexOf(charById(selId));
+    setSelChar(CHARACTERS[(i + dir + CHARACTERS.length) % CHARACTERS.length].id);
+  }
+
+  function drawMeleeIcon(def) {
+    const cv = document.getElementById('info-melee');
+    if (!cv) return;
+    const c = cv.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, cv.width, cv.height);
+    c.save();
+    c.translate(3, cv.height / 2);
+    c.scale(cv.width / 31, cv.width / 31);
+    c.rotate(-0.55);
+    drawMeleeProp(c, def.melee && def.melee.sprite, false, 0);
+    c.restore();
+  }
+
+  function goBack() {
+    if (!selectOpen) return;
+    uiSound();
+    closeSelect(() => showMenu());
+  }
+
+  function confirmSelect() {
+    if (!selectOpen) return;
+    const inp = document.getElementById('sel-name');
+    const name = cleanName(inp ? inp.value : Settings.name) || randomName();
+    Settings.name = name;
+    Settings.character = selId;
+    saveProfile();
+    if (inp) inp.value = name;
+    closeSelect(() => startGame());
+  }
+
+  function closeSelect(cb) {
+    if (!selectOpen) return;
+    selectOpen = false;
+    cancelAnimationFrame(PV.raf);
+    const scr = document.getElementById('select-screen');
+    if (scr) scr.classList.add('leaving');
+    clearTimeout(selCloseTimer);
+    selCloseTimer = setTimeout(cb, 170);
+  }
+
+  // Keyboard on the select screen: arrows move selection, Enter starts, Esc goes back.
+  function onSelectKey(e) {
+    if (!selectOpen) return;
+    const tag = (e.target && e.target.tagName) || '';
+    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    if (e.key === 'Escape') { e.preventDefault(); goBack(); return; }
+    if (e.key === 'Enter') {
+      if (tag === 'BUTTON' && e.target.id !== 'sel-start') return;
+      e.preventDefault();
+      confirmSelect();
+      return;
+    }
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      if (typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+      e.preventDefault();
+      const cur = document.querySelector('#cgrid .ccell.sel');
+      if (!cur) return;
+      const cr = cur.getBoundingClientRect();
+      const cxx = cr.left + cr.width / 2, cyy = cr.top + cr.height / 2;
+      let best = null, bestScore = Infinity;
+      document.querySelectorAll('#cgrid .ccell').forEach((b) => {
+        if (b === cur) return;
+        const r = b.getBoundingClientRect();
+        const dx = r.left + r.width / 2 - cxx, dy = r.top + r.height / 2 - cyy;
+        let ok = false, primary = 0, secondary = 0;
+        if (e.key === 'ArrowRight') { ok = dx > 8; primary = dx; secondary = Math.abs(dy); }
+        else if (e.key === 'ArrowLeft') { ok = dx < -8; primary = -dx; secondary = Math.abs(dy); }
+        else if (e.key === 'ArrowDown') { ok = dy > 8; primary = dy; secondary = Math.abs(dx); }
+        else { ok = dy < -8; primary = -dy; secondary = Math.abs(dx); }
+        if (!ok) return;
+        const score = primary + secondary * 2.5;
+        if (score < bestScore) { bestScore = score; best = b; }
+      });
+      if (best) { uiSound(); setSelChar(best.dataset.id); }
+    }
+  }
+  window.addEventListener('keydown', onSelectKey);
+
+  // ---------- Animated character preview ----------
+  function startPreview() {
+    const cv = document.getElementById('pv');
+    if (!cv) return;
+    PV.c = cv.getContext('2d');
+    PV.dpr = Math.min(2, window.devicePixelRatio || 1);
+    PV.w = 640; PV.h = 400;
+    cv.width = Math.round(PV.w * PV.dpr);
+    cv.height = Math.round(PV.h * PV.dpr);
+    const g = PV.c.createLinearGradient(0, 0, 0, PV.h);
+    g.addColorStop(0, '#0b4a3e'); g.addColorStop(0.45, '#2f8a6a'); g.addColorStop(0.7, '#f08a3c'); g.addColorStop(1, '#ffc93c');
+    PV.grad = g;
+    PV.t = 0; PV.pulseT = 0.25;
+    PV.last = performance.now();
+    cancelAnimationFrame(PV.raf);
+    drawPreviewFrame();
+    PV.raf = requestAnimationFrame(pvFrame);
+  }
+
+  function updatePreview(dt) {
+    const f = PV.f, r = PV.rig, mode = PV.mode;
+    f.vx = mode === 'run' ? 330 : 0;
+    f.jetting = mode === 'jump';
+    f.grounded = mode !== 'jump';
+    f.vy = mode === 'jump' ? -60 : 0;
+    f.dead = false;
+    f.forceAnim = true;
+    // Still frames for the rig's own clock (blink, flame, tail flutter)
+    r.t += dt;
+    r.blinkT -= dt;
+    if (r.blinkT <= 0) { r.blink = 0.13; r.blinkT = 2.2 + Math.random() * 2.8; }
+    if (r.blink > 0) r.blink -= dt;
+    if (r.flash > 0) r.flash -= dt;
+    if (r.recoil > 0) r.recoil = Math.max(0, r.recoil - dt * 10);
+    r.anim = f.jetting ? 'fly' : (mode === 'run' ? 'run' : 'idle');
+    if (r.anim === 'run') r.runPh += dt * (8 + 9 * Math.min(1, Math.abs(f.vx) / MOVE_MAX));
+    else r.runPh += dt * 1.5;
+    if (mode === 'melee') {
+      PV.pulseT -= dt;
+      if (PV.pulseT <= 0) { PV.pulseT = 0.95; f.meleeSwing = 0.18; }
+      else if (f.meleeSwing > 0) f.meleeSwing = Math.max(0, f.meleeSwing - dt);
+      if (f.meleeSwing > 0) r.meleeP = 1 - f.meleeSwing / 0.18;
+      else if (r.meleeP >= 0) { r.meleeP += dt * 4.5; if (r.meleeP > 1.2) r.meleeP = -1; }
+    } else {
+      f.meleeSwing = 0; r.meleeP = -1;
+    }
+    if (mode === 'shoot') {
+      PV.pulseT -= dt;
+      if (PV.pulseT <= 0) { PV.pulseT = 0.62; r.recoil = 1; }
+    } else if (mode !== 'shoot' && mode !== 'melee') {
+      r.recoil = 0;
+    }
+    rigSprings(r, dt, PV.def, clamp(-f.vx / 330, -1, 1), clamp(f.vy / 700, -1, 1), f.jetting ? 1 : 0);
+  }
+
+  function pvFrame(now) {
+    if (!selectOpen) return;
+    let dt = (now - PV.last) / 1000;
+    PV.last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (dt < 0) dt = 0;
+    PV.t += dt;
+    updatePreview(dt);
+    drawPreviewFrame();
+    PV.raf = requestAnimationFrame(pvFrame);
+  }
+
+  function drawPreviewFrame() {
+    const c = PV.c, W = PV.w, H = PV.h;
+    if (!c) return;
+    c.setTransform(PV.dpr, 0, 0, PV.dpr, 0, 0);
+    // soft sunset backdrop with slow parallax Dhaka skyline
+    c.fillStyle = PV.grad; c.fillRect(0, 0, W, H);
+    c.fillStyle = 'rgba(255,201,60,0.35)';
+    c.beginPath(); c.arc(474, 150, 86, 0, Math.PI * 2); c.fill();
+    c.fillStyle = 'rgba(255,244,220,0.92)';
+    c.beginPath(); c.arc(474, 150, 52, 0, Math.PI * 2); c.fill();
+    const off = -PV.t * 8;
+    for (const b of SKYLINE) {
+      const bx = (((b.x + off) % 2400) + 2400) % 2400 - 120;
+      if (bx > W + 20) continue;
+      const bh = b.h * 0.62;
+      c.fillStyle = 'rgba(7,46,41,0.72)';
+      c.fillRect(bx, 330 - bh, b.w, bh);
+      c.fillStyle = 'rgba(255,201,60,0.55)';
+      for (const w of b.windows) { if (w[1] < bh - 8) c.fillRect(bx + w[0], 330 - bh + w[1], 5, 7); }
+    }
+    c.fillStyle = 'rgba(255,244,220,0.32)';
+    for (let i = 0; i < 3; i++) {
+      const cx2 = ((i * 260 + PV.t * (8 + i * 4)) % (W + 200)) - 100;
+      c.beginPath(); c.arc(cx2, 70 + i * 34, 26 + i * 6, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(cx2 + 34, 76 + i * 34, 20 + i * 4, 0, Math.PI * 2); c.fill();
+    }
+    // small platform
+    c.fillStyle = '#072e29';
+    c.beginPath(); c.ellipse(320, 332, 190, 30, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#0b3f38';
+    c.beginPath(); c.ellipse(320, 322, 190, 30, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = PAL.ink; c.lineWidth = 4;
+    c.beginPath(); c.ellipse(320, 322, 190, 30, 0, 0, Math.PI * 2); c.stroke();
+    c.fillStyle = PAL.yellow;
+    for (let i = 0; i < 7; i++) { c.beginPath(); c.arc(170 + i * 50, 336 + (i % 2) * 6, 3, 0, Math.PI * 2); c.fill(); }
+    // character: same rig as in the game, zoom 3.2 => about 150 px tall
+    const bobY = PV.mode === 'jump' ? Math.sin(PV.t * 2.6) * 8 - 18 : 0;
+    if (PV.def) drawCharacter(c, PV.def, PV.rig, 320, 322 + bobY, 0, 3.2, PAL.blue);
   }
 
   function showResults() {
+    state.over = true;
+    selectOpen = false;
+    showChip(false);
     const sorted = [...state.fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     const top = sorted[0];
-    const title = top.isPlayer ? 'তুমি জিতেছিস! আর একবার?' : escapeHtml(top.name) + ' জিতেছে! আর একবার?';
-    const rows = sorted.map((f, i) => `
-      <div class="rank-row ${i === 0 ? 'top' : ''}">
-        <span class="dot" style="background:${f.color}"></span>
-        <span class="rname">${i + 1}. ${escapeHtml(f.name)}</span>
-        <span class="rstat">${f.kills} কিল · ${f.deaths} মৃত্যু</span>
-      </div>`).join('');
     overlayBody.innerHTML = `
       <div class="panel">
         <div class="title-bn" style="font-size:44px">খেলা শেষ</div>
-        <div class="winner">${escapeHtml(map.name)} — ${title}</div>
-        <div class="ranks">${rows}</div>
+        <div class="winner" id="winner-line"></div>
+        <div class="ranks" id="ranks"></div>
         <div class="results-actions">
           <button class="btn" id="again-btn">আর একবার!</button>
           <button class="btn alt" id="menu-btn">ম্যাপ বদলাও</button>
         </div>
       </div>`;
     overlay.classList.remove('hidden');
+    document.getElementById('winner-line').textContent = map.name + ' — ' +
+      (top.isPlayer ? 'তুমি জিতেছিস! আর একবার?' : top.name + ' জিতেছে! আর একবার?');
+    const ranks = document.getElementById('ranks');
+    for (let i = 0; i < sorted.length; i++) {
+      const f = sorted[i];
+      const row = document.createElement('div');
+      row.className = 'rank-row' + (i === 0 ? ' top' : '') + (f.isPlayer ? ' you' : '');
+      const pc = portraitCanvas(charById(f.charId), 48);
+      pc.className = 'rport';
+      row.appendChild(pc);
+      const nm = document.createElement('span');
+      nm.className = 'rname';
+      nm.textContent = (i + 1) + '. ' + f.name;
+      row.appendChild(nm);
+      const st = document.createElement('span');
+      st.className = 'rstat';
+      st.textContent = f.kills + ' কিল · ' + f.deaths + ' মৃত্যু';
+      row.appendChild(st);
+      ranks.appendChild(row);
+    }
     document.getElementById('again-btn').addEventListener('click', startGame);
     document.getElementById('menu-btn').addEventListener('click', () => { uiSound(); showMenu(); });
   }
 
   function startGame() {
-    Settings.nick = (Settings.nick || '').trim().slice(0, 12);
+    const name = cleanName(Settings.name) || randomName();
+    Settings.name = name;
+    if (!CHARACTERS.some((c) => c.id === Settings.character)) Settings.character = DEFAULT_CHAR;
     saveProfile();
     const md = document.getElementById('modal');
     if (md) md.className = 'modal hidden';
     overlay.classList.add('hidden');
+    showChip(false);
     uiSound();
     newMatch(selectedMap);
   }
@@ -2337,6 +3321,13 @@
     render();
     requestAnimationFrame(frame);
   }
+
+  // Small read-only handle for debugging and automated checks.
+  window.guliDebug = {
+    state: () => state, PV, Settings, charById, CHARACTERS,
+    tick: (dt) => { updatePreview(dt); drawPreviewFrame(); },
+    step: (dt, n) => { for (let i = 0; i < (n || 1); i++) { update(dt); render(); } },
+  };
 
   showMenu();
   render();

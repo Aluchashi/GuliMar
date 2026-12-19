@@ -1,3 +1,11 @@
+/* Bundled Bangla fonts (local .woff2, no CDN) */
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/hind-siliguri-400-bengali.woff2") format("woff2"); unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED, U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1, U+11DF0-11DF1; }
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 400; font-display: swap; src: url("fonts/hind-siliguri-400-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/hind-siliguri-600-bengali.woff2") format("woff2"); unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED, U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1, U+11DF0-11DF1; }
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 600; font-display: swap; src: url("fonts/hind-siliguri-600-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/hind-siliguri-700-bengali.woff2") format("woff2"); unicode-range: U+0951-0952, U+0964-0965, U+0980-09FE, U+1CD0, U+1CD2, U+1CD5-1CD6, U+1CD8, U+1CE1, U+1CEA, U+1CED, U+1CF2, U+1CF5-1CF7, U+200C-200D, U+20B9, U+25CC, U+A8F1, U+11DF0-11DF1; }
+@font-face { font-family: "Hind Siliguri"; font-style: normal; font-weight: 700; font-display: swap; src: url("fonts/hind-siliguri-700-latin.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 /* Guli Mar — Poster / rickshaw-art art direction
    Palette: Bangladesh flag green + red, gamcha red/cream, rickshaw yellow/pink/blue.
    Rules: flat fills, bold ink outline, one hard shadow, one corner radius scale, one glow (selected only). */
@@ -22,7 +30,7 @@
   --shadow-lg: 0 8px 0 var(--ink), 0 22px 40px rgba(0, 0, 0, 0.4);
   --glow: 0 0 0 4px rgba(255, 201, 60, 0.6), 0 0 22px rgba(255, 201, 60, 0.55);
 
-  --font-disp: "Baloo Da 2", "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif;
+  --font-disp: "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif;
   --font-body: "Hind Siliguri", "Nirmala UI", "Noto Sans Bengali", sans-serif;
 }
 
@@ -625,6 +633,300 @@ body.menu-open #overlay { cursor: default; }
   .panel { padding: 32px 16px 32px; }
   .sheet { padding: 32px 14px 30px; }
   .mtitle { font-size: 26px; }
+}
+
+/* ---------- Player chip on main menu ---------- */
+.pchip {
+  position: fixed;
+  top: 12px;
+  right: 14px;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 4px 16px 4px 5px;
+  border-radius: 999px;
+  border: var(--line);
+  background: var(--cream);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  font-family: var(--font-disp);
+  font-weight: 800;
+  font-size: 18px;
+  color: var(--ink);
+  transition: transform 0.1s ease, background 0.1s ease, box-shadow 0.1s ease;
+}
+.pchip:hover { background: var(--yellow); transform: translateY(-2px); }
+.pchip:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--ink); }
+.pchip canvas { width: 40px; height: 40px; border-radius: 50%; border: 2px solid var(--ink); background: var(--yellow); flex: 0 0 auto; }
+
+/* ---------- Name + Character select screen ---------- */
+.select {
+  position: relative;
+  width: 100%;
+  max-width: 1180px;
+  margin: auto;
+  padding: 32px 22px 14px;
+  border-radius: var(--r-lg);
+  background: rgba(255, 244, 220, 0.97);
+  border: var(--line);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: scrIn 0.22s ease-out;
+}
+
+.select::before,
+.select::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 18px;
+  background:
+    radial-gradient(circle at 9px 9px, var(--yellow) 0 4px, transparent 4.5px) 0 0 / 18px 18px,
+    repeating-linear-gradient(90deg, var(--red) 0 18px, var(--red-dk) 18px 21px, var(--green) 21px 39px, var(--green-dk) 39px 42px);
+}
+.select::before { top: 0; border-bottom: var(--line); }
+.select::after { bottom: 0; border-top: var(--line); }
+
+.select.leaving { animation: scrOut 0.16s ease-in forwards; }
+
+@keyframes scrIn {
+  from { transform: scale(0.93); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes scrOut {
+  from { transform: scale(1); opacity: 1; }
+  to { transform: scale(0.93); opacity: 0; }
+}
+
+.sel-title {
+  font-family: var(--font-disp);
+  font-weight: 800;
+  font-size: 34px;
+  line-height: 1.2;
+  color: var(--green);
+  text-align: center;
+}
+
+.sel-main {
+  display: grid;
+  grid-template-columns: 55fr 45fr;
+  gap: 14px;
+  margin-top: 10px;
+  align-items: start;
+}
+
+.sel-left, .sel-right { min-width: 0; }
+
+.cgrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ccell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  min-height: 94px;
+  padding: 5px 4px 4px;
+  border-radius: var(--r-md);
+  border: var(--line);
+  background: #fffaf0;
+  box-shadow: 0 4px 0 var(--ink);
+  cursor: pointer;
+  font-family: var(--font-disp);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--ink);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+}
+.ccell canvas {
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: radial-gradient(circle at 50% 35%, #ffe9a8, #ffc93c 68%, #e0a93b);
+  pointer-events: none;
+  flex: 0 0 auto;
+}
+.ccell .cname { pointer-events: none; text-align: center; }
+.ccell:hover { transform: translateY(-3px); background: #ffffff; }
+.ccell.sel {
+  background: var(--yellow);
+  transform: translateY(-4px);
+  box-shadow: var(--glow), 0 5px 0 var(--ink);
+}
+.ccell.sel .cname { color: var(--red-dk); }
+.ccell:focus-visible, .abtn:focus-visible, .chip:focus-visible, .btn:focus-visible, .pchip:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+
+.namefield {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--r-md);
+  border: var(--line);
+  background: #fffaf0;
+  box-shadow: var(--shadow);
+}
+.namefield label {
+  font-family: var(--font-disp);
+  font-weight: 700;
+  font-size: 17px;
+  color: var(--green);
+  white-space: nowrap;
+}
+.namefield input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  border: 2px solid var(--ink);
+  background: #ffffff;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 19px;
+  color: var(--ink);
+  outline: none;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.namefield input:focus { border-color: var(--red); box-shadow: 0 0 0 3px rgba(255, 201, 60, 0.7); }
+
+.btn.sm { font-size: 19px; padding: 7px 16px; white-space: nowrap; }
+
+.sel-right { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+
+.pv-wrap {
+  width: 100%;
+  max-width: 460px;
+  border-radius: var(--r-md);
+  border: var(--line);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  background: #0b3f38;
+  touch-action: pan-y;
+}
+.pv-wrap canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; }
+
+.anims { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.abtn {
+  min-width: 54px;
+  height: 54px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: var(--line);
+  background: #fffaf0;
+  box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-disp);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.1s ease, box-shadow 0.1s ease;
+}
+.abtn:hover { background: var(--yellow); transform: translateY(-2px); }
+.abtn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+.abtn.on { background: var(--red); color: var(--cream); box-shadow: var(--glow), 0 4px 0 var(--ink); }
+
+.info-card {
+  width: 100%;
+  max-width: 460px;
+  padding: 7px 14px 10px;
+  border-radius: var(--r-md);
+  border: var(--line);
+  background: #fffaf0;
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.info-name {
+  font-family: var(--font-disp);
+  font-size: 27px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--red-dk);
+}
+.info-tag { font-size: 17px; font-weight: 600; color: var(--green); line-height: 1.35; }
+.info-melee {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 2px 14px 2px 8px;
+  border-radius: 999px;
+  border: 2px solid var(--ink);
+  background: var(--yellow);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.info-melee canvas { width: 32px; height: 32px; flex: 0 0 auto; }
+
+.sel-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.sel-actions .btn { margin-top: 0; }
+#sel-start { font-size: 28px; padding: 9px 46px; animation: startGlow 2.2s ease-in-out infinite; }
+
+/* ---------- Portrait in results ---------- */
+.rank-row canvas.rport {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 2px solid var(--ink);
+  background: var(--yellow);
+}
+.rank-row.you { box-shadow: 0 0 0 3px rgba(255, 201, 60, 0.85); }
+
+/* ---------- Select screen: mobile ---------- */
+@media (max-width: 760px) {
+  #overlay { padding: 6px 8px 12px; }
+  .pchip { top: 8px; right: 8px; font-size: 17px; }
+  .select { padding: 28px 10px 14px; }
+  .sel-title { font-size: 24px; }
+  .sel-main { grid-template-columns: 1fr; gap: 10px; margin-top: 6px; }
+  .sel-right { order: -1; }
+  .pv-wrap { max-width: 100%; }
+  .pv-wrap canvas { aspect-ratio: 16 / 9; }
+  .cgrid {
+    grid-template-rows: repeat(2, auto);
+    grid-auto-flow: column;
+    grid-auto-columns: 108px;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 6px 4px 12px;
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+  .ccell { min-height: 98px; font-size: 16px; padding: 6px 4px; scroll-snap-align: start; }
+  .ccell canvas { width: 64px; height: 64px; }
+  .ccell.sel { transform: translateY(-3px); }
+  .namefield { flex-wrap: wrap; padding: 8px; }
+  .namefield label { font-size: 18px; }
+  .namefield input { font-size: 20px; min-height: 48px; flex: 1 1 140px; }
+  .btn.sm { font-size: 18px; min-height: 48px; }
+  .abtn { height: 48px; font-size: 17px; min-width: 56px; }
+  .info-name { font-size: 26px; }
+  .info-tag { font-size: 18px; }
+  .info-melee { font-size: 17px; }
+  #sel-start { font-size: 26px; padding: 10px 30px; min-height: 52px; }
 }
 
 @media (max-height: 640px) and (min-width: 761px) {
