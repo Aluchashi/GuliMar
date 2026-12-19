@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>গুলিমার — Guli Mar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+Da+2:wght@600;700;800&family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="touch">
+    <div class="tgroup tleft">
+      <button class="tbtn" data-k="left">◀</button>
+      <button class="tbtn" data-k="right">▶</button>
+    </div>
+    <div class="tgroup tright">
+      <div class="tcol smalls">
+        <button class="tbtn small" data-k="switch">হাতিয়ার</button>
+        <button class="tbtn small" data-k="reload">রিলোড</button>
+        <button class="tbtn small" data-k="melee">লাঠি</button>
+        <button class="tbtn small" data-k="nade">বোমা</button>
+      </div>
+      <div class="tcol">
+        <button class="tbtn big" data-k="jet">জেট</button>
+        <button class="tbtn big fire" data-k="fire">গুলি</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="overlay" class="hidden">
+    <div id="overlay-body"></div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>
