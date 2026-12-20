@@ -161,6 +161,18 @@ async function main() {
         !simulation.result.value.includes('"noAutoPickup":true') || !simulation.result.value.includes('"zoom":4') ||
         !simulation.result.value.includes('"bots":2') || !simulation.result.value.includes('"padSwitch":true') ||
         !simulation.result.value.includes('"settingsStayed":true')) process.exitCode = 1;
+    if (process.env.GULI_GAME_SCREENSHOT) {
+      await call('Runtime.evaluate', { expression: `(() => {
+        const d = window.guliDebug;
+        d.newMatch(d.MAPS[0]); d.hideFirstHint(false);
+        document.querySelector('#overlay').classList.add('hidden');
+        const s = d.state(); s.countdown = 0; s.goT = 0;
+        d.step(1 / 60, 1);
+      })()` });
+      await sleep(400);
+      const shot = await call('Page.captureScreenshot', { format: 'png' });
+      fs.writeFileSync(process.env.GULI_GAME_SCREENSHOT, Buffer.from(shot.data, 'base64'));
+    }
   } finally {
     if (ws) ws.close();
     edge.kill();
