@@ -5,9 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>গুলিমার — Guli Mar</title>
   <link rel="stylesheet" href="style.css?v=26" />
+  <link rel="stylesheet" href="style-refinements.css?v=1" />
 </head>
 <body>
-  <canvas id="game"></canvas>
+  <canvas id="game" aria-label="গুলিমার খেলার পর্দা"></canvas>
+  <button id="match-pause" class="match-pause hidden" type="button">Ⅱ বিরতি</button>
 
   <div id="touch">
     <div class="tjoy tleft" id="joy-move">
@@ -41,7 +43,11 @@
       <div class="fh-row"><b>গুলি</b> ডানের জয়স্টিক / মাউস ক্লিক</div>
       <div class="fh-row"><b>জুম</b> উপরে বাঁ কোণের বাটনে ট্যাপ: 1x → 2x → 4x → 7x</div>
       <div class="fh-row"><b>বোমা</b> বোমার আইকনে ট্যাপ: বোমা ↔ পাদ</div>
-      <button class="btn fh-ok" id="first-hint-ok" type="button">বুঝেছি, খেলো!</button>
+      <div id="practice-keys" class="practice-keys" tabindex="0">
+        <div>কিবোর্ডে চেষ্টা করো (ঐচ্ছিক)</div>
+        <span data-practice="left">A</span> <span data-practice="right">D</span> <span data-practice="jump">Space</span>
+      </div>
+      <button class="btn fh-ok" id="first-hint-ok"  type="button">বুঝেছি, খেলো!</button>
     </div>
   </div>
 
@@ -75,6 +81,7 @@
   <script src="js/maps.js?v=26"></script>
   <script src="js/characters.js?v=26"></script>
   <script src="js/mapart.js?v=26"></script>
-  <script src="js/game.js?v=26"></script>
+  <script src="js/progress.js?v=27"></script>
+  <script src="js/game.js?v=27"></script>
 </body>
 </html>

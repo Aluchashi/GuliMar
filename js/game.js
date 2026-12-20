@@ -81,10 +81,12 @@
 
   // ---------- Player profile / settings (saved in localStorage) ----------
   // Name and character live in guli.name and guli.character (validated on load).
-  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
+  const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
+  const Settings = { reducedMotion: !!motionQuery.matches, name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
   try {
     const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
     Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes; Settings.difficulty = prof.difficulty;
+    if (typeof prof.reducedMotion === 'boolean') Settings.reducedMotion = prof.reducedMotion;
   } catch (err) { /* ignore */ }
   if (!BOT_LEVELS[Settings.difficulty]) Settings.difficulty = 'normal';
   Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
@@ -103,10 +105,14 @@
     try {
       localStorage.setItem('guli.name', Settings.name);
       localStorage.setItem('guli.character', Settings.character);
-      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
+      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, reducedMotion: Settings.reducedMotion, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
     } catch (err) { /* ignore */ }
   }
   saveProfile();
+  document.body.classList.toggle('reduced-motion', Settings.reducedMotion);
+
+  let matchHistory = [], savedBadges = [];
+  try { savedBadges = window.GuliProgress.loadBadges(localStorage); matchHistory = window.GuliProgress.load(localStorage); } catch (_) { /* storage unavailable */ }
 
   // Best results per map (most kills in one match), kept in localStorage.
   const BEST_KEY = 'gulimar_best';
@@ -348,8 +354,22 @@
     fire: false, aimActive: false, aimAng: 0, aimMag: 0,
   };
 
+  function isEditing(target) {
+    return !!target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable);
+  }
   window.addEventListener('keydown', (e) => {
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (isEditing(e.target) && e.code !== 'Escape') return;
+    const modal = document.getElementById('modal');
+    if (e.code === 'Escape' && !e.repeat && modal && !modal.classList.contains('hidden')) {
+      e.preventDefault(); modal.querySelector('#modal-close').click(); return;
+    }
+    if (state && !state.over && !hintOpen && !(modal && !modal.classList.contains('hidden')) && e.code === 'Escape' && !e.repeat) {
+      e.preventDefault();
+      if (paused) forceResume(); else setPaused(true);
+      return;
+    }
+    if (paused || (modal && !modal.classList.contains('hidden')) || hintOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (state && !state.over && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (!e.repeat && state && !state.over) {
       const p = state.player;
       if (!p.dead) {
@@ -391,15 +411,23 @@
   window.addEventListener('keydown', () => Sound.init());
 
   // ---------- Pause on tab/app switch, first-time hint, portrait rotate hint ----------
+  const pauseButton = document.getElementById('match-pause');
+  if (pauseButton) pauseButton.addEventListener('click', () => { if (state && !state.over) setPaused(true); });
+  function syncPauseButton() {
+    if (pauseButton) pauseButton.classList.toggle('hidden', !state || state.over || paused || hintOpen);
+  }
   const HINT_KEY = 'gulimar_hint_seen';
   let paused = false, rotatePaused = false, hintOpen = false;
 
   function setPaused(on) {
     if (!state || state.over || hintOpen || rotatePaused) on = false;
     paused = !!on;
+    syncPauseButton();
     const el = document.getElementById('pause-screen');
     if (el) el.classList.toggle('hidden', !paused);
     if (paused) {
+      const resume = document.getElementById('resume-btn');
+      if (resume) resume.focus();
       Sound.setJet(false);
       for (const k in keys) keys[k] = false;
       mouse.down = false; mouse.prevDown = false;
@@ -408,6 +436,7 @@
   }
   function forceResume() {
     paused = false;
+    syncPauseButton();
     const el = document.getElementById('pause-screen');
     if (el) el.classList.add('hidden');
   }
@@ -417,13 +446,18 @@
   function showFirstHint() {
     if (!state || state.over || hintSeen()) { hintOpen = false; return; }
     hintOpen = true;
+    syncPauseButton();
     const el = document.getElementById('first-hint');
     if (el) el.classList.remove('hidden');
+    const practice = document.getElementById('practice-keys');
+    if (!IS_TOUCH && practice) practice.focus();
+    else document.getElementById('first-hint-ok').focus();
     resetTouchInput();
     mouse.down = false; mouse.prevDown = false;
   }
   function hideFirstHint(markSeen) {
     hintOpen = false;
+    syncPauseButton();
     const el = document.getElementById('first-hint');
     if (el) el.classList.add('hidden');
     if (markSeen) { try { localStorage.setItem(HINT_KEY, '1'); } catch (err) { /* ignore */ } }
@@ -451,6 +485,31 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && state && !state.over) setPaused(true);
     else updateRotateHint();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (!hintOpen) return;
+    const key = { KeyA: 'left', KeyD: 'right', Space: 'jump' }[e.code];
+    if (!key || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return;
+    e.preventDefault();
+    const el = document.querySelector('[data-practice="' + key + '"]');
+    if (el) el.classList.add('practiced');
+  });
+  // Keep keyboard focus inside the active dialog.
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const modal = document.getElementById('modal');
+    const dialog = modal && !modal.classList.contains('hidden') ? modal :
+      hintOpen ? document.getElementById('first-hint') :
+      paused ? document.getElementById('pause-screen') : null;
+    if (!dialog) return;
+    const items = Array.from(dialog.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex="0"]'));
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
   });
   const hintOkBtn = document.getElementById('first-hint-ok');
   if (hintOkBtn) hintOkBtn.addEventListener('click', () => { Sound.init(); Sound.play('click'); hideFirstHint(true); });
@@ -4038,12 +4097,12 @@
   // ---------- Render ----------
   function render() {
     if (!state) {
-      drawMenuBackdrop(menuT);
+      drawMenuBackdrop(Settings.reducedMotion ? 0 : menuT);
       return;
     }
     const cam = state.camera;
     let sx = 0, sy = 0;
-    if (state.shake > 0.3) {
+    if (!Settings.reducedMotion && state.shake > 0.3) {
       sx = (Math.random() - 0.5) * state.shake;
       sy = (Math.random() - 0.5) * state.shake;
     }
@@ -4205,7 +4264,7 @@
   }
 
   function drawMenuBackdrop(t) {
-    const mx = menuMouse.x, my = menuMouse.y;
+    const mx = Settings.reducedMotion ? 0 : menuMouse.x, my = Settings.reducedMotion ? 0 : menuMouse.y;
     // sunset sky
     const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
     sky.addColorStop(0, '#052622');
@@ -4363,6 +4422,10 @@
       // Mounted on the page so settings also open during a match (the menu overlay is hidden then).
       document.body.appendChild(m);
     }
+    const wasPaused = paused;
+    const pauseForModal = !!state && !state.over && !wasPaused;
+    const previousFocus = document.activeElement;
+    if (pauseForModal) setPaused(true);
     m.className = 'modal';
     m.innerHTML = `
       <div class="sheet panel">
@@ -4372,9 +4435,17 @@
         </div>
         <div class="mbody">${body}</div>
       </div>`;
-    const close = () => { m.className = 'modal hidden'; uiSound(); };
+    const close = () => {
+      m.className = 'modal hidden';
+      if (pauseForModal) forceResume();
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+      uiSound();
+    };
     m.querySelector('#modal-close').addEventListener('click', close);
-    m.addEventListener('click', (e) => { if (e.target === m) close(); });
+    m.onclick = (e) => { if (e.target === m) close(); };
+    m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
+    m.setAttribute('aria-label', title);
+    m.querySelector('#modal-close').focus();
     if (onMount) onMount(m);
   }
 
@@ -4410,6 +4481,9 @@
         <b id="set-sens-val">${Math.round(Settings.sens * 100)}%</b>
       </div>
       <p class="rules">সংবেদনশীলতা বেশি হলে নিশানা দ্রুত ঘোরে।</p>
+      <div class="setrow"><span>কম অ্যানিমেশন</span>
+        <button class="chip ${Settings.reducedMotion ? 'on' : ''}" id="set-motion" aria-pressed="${Settings.reducedMotion}">${Settings.reducedMotion ? 'চালু' : 'বন্ধ'}</button>
+      </div>
       ${inMatch ? '<button class="btn alt" id="set-leave" style="margin-top:14px;width:100%;font-size:22px">গেম থেকে বের হও</button>' : ''}`, (m) => {
       const sb = m.querySelector('#set-sound');
       sb.addEventListener('click', () => {
@@ -4420,6 +4494,15 @@
         sb.classList.toggle('on', !Settings.muted);
         saveProfile();
         uiSound();
+      });
+      const motion = m.querySelector('#set-motion');
+      motion.addEventListener('click', () => {
+        Settings.reducedMotion = !Settings.reducedMotion;
+        document.body.classList.toggle('reduced-motion', Settings.reducedMotion);
+        motion.textContent = Settings.reducedMotion ? 'চালু' : 'বন্ধ';
+        motion.classList.toggle('on', Settings.reducedMotion);
+        motion.setAttribute('aria-pressed', String(Settings.reducedMotion));
+        saveProfile();
       });
       const sl = m.querySelector('#set-sens'), sv = m.querySelector('#set-sens-val');
       const applySens = (v) => {
@@ -4442,6 +4525,19 @@
         showMenu();
       });
     });
+  }
+
+  function openHistory() {
+    const rows = matchHistory.slice(0, 10).map(r => {
+      const m = MAPS.find(item => item.id === r.mapId);
+      const date = new Date(r.date);
+      const day = Number.isNaN(date.getTime()) ? '' : date.toLocaleDateString('bn-BD');
+      return `<div class="rank-row"><span class="rname">${escapeHtml(m ? m.name : r.mapId)}</span>
+        <span class="rstat">${escapeHtml(day)} · ${r.won ? 'জয়' : 'ম্যাচ শেষ'} · ${bnDigits(r.kills)} / ${bnDigits(r.deaths)}</span></div>`;
+    }).join('');
+    openModal('সাম্প্রতিক ম্যাচ', rows
+      ? `<p class="rules">কিল / মৃত্যু</p><div class="ranks">${rows}</div>`
+      : '<p class="rules">একটি ম্যাচ শেষ করলে এখানে ফলাফল দেখা যাবে।</p>');
   }
 
   function openCredits() {
@@ -4485,6 +4581,7 @@
 
   function showMenu() {
     state = null;
+    syncPauseButton();
     hideMatchOverlays();
     selectOpen = false;
     cancelAnimationFrame(PV.raf);
@@ -4498,6 +4595,8 @@
         <span class="msub">${escapeHtml(m.sub)}</span>
         ${bestFor(m.id) ? `<span class="mbest">সেরা: ${bnDigits(bestFor(m.id).kills)} কিল</span>` : ''}
       </button>`).join('');
+    const totals = window.GuliProgress.summarize(matchHistory);
+    const badges = window.GuliProgress.achievements(matchHistory, savedBadges).filter(a => a.unlocked);
     const botChips = [2, 3, 4].map((n) => `
       <button class="chip ${n === Settings.bots ? 'on' : ''}" data-bots="${n}">${n}</button>`).join('');
     const diffChips = ['easy', 'normal', 'hard'].map((d) => `
@@ -4533,11 +4632,14 @@
             <select id="time-pick" class="tsel" aria-label="ম্যাচের সময়">${timeOpts}</select>
           </div>
         </div>
+        ${totals.played ? `<p class="result-summary">শেষ ${bnDigits(totals.played)} ম্যাচে জয় ${bnDigits(totals.wins)} · সেরা ${bnDigits(totals.best)}</p>` : ''}
+        ${badges.length ? `<div class="achievement-list" aria-label="অর্জন">${badges.map(a => `<span>★ ${a.label}</span>`).join('')}</div>` : ''}
         <p class="rules" id="menu-rules">${menuRulesText()}</p>
         <div class="actions">
           <button class="btn" id="start-btn">খেলা শুরু</button>
           <button class="ibtn" id="help-btn" title="কীভাবে খেলবে" aria-label="কীভাবে খেলবে">?</button>
           <button class="ibtn" id="settings-btn" title="সেটিংস" aria-label="সেটিংস">⚙</button>
+          <button class="ibtn" id="history-btn" title="ম্যাচের ইতিহাস" aria-label="ম্যাচের ইতিহাস">▤</button>
           <button class="ibtn" id="credits-btn" title="ক্রেডিট" aria-label="ক্রেডিট">★</button>
         </div>
       </div>`;
@@ -4584,6 +4686,7 @@
     });
     document.getElementById('help-btn').addEventListener('click', () => { uiSound(); openHelp(); });
     document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
+    document.getElementById('history-btn').addEventListener('click', () => { uiSound(); openHistory(); });
     document.getElementById('credits-btn').addEventListener('click', () => { uiSound(); openCredits(); });
     document.getElementById('start-btn').addEventListener('click', () => { uiSound(); openSelect(); });
     showChip(true);
@@ -4604,6 +4707,7 @@
     if (selectOpen) return;
     selectOpen = true;
     state = null;
+    syncPauseButton();
     clearTimeout(selCloseTimer);
     showChip(false);
     Sound.muted = Settings.muted;
@@ -4776,7 +4880,8 @@
   function onSelectKey(e) {
     if (!selectOpen) return;
     const tag = (e.target && e.target.tagName) || '';
-    const typing = tag === 'INPUT' || tag === 'TEXTAREA';
+    const typing = isEditing(e.target);
+    if (typing && e.key !== 'Escape') return;
     if (e.key === 'Escape') { e.preventDefault(); goBack(); return; }
     if (e.key === 'Enter') {
       if (tag === 'BUTTON' && e.target.id !== 'sel-start') return;
@@ -4919,17 +5024,29 @@
 
   function showResults() {
     state.over = true;
+    syncPauseButton();
     hideMatchOverlays();
     selectOpen = false;
     showChip(false);
     const sorted = [...state.fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     const top = sorted[0];
     const pf = state.fighters.find((f) => f.isPlayer);
-    if (pf) updateBest((state.map || map).id, pf.kills);
+    if (pf) {
+      updateBest((state.map || map).id, pf.kills);
+      const result = {
+        mapId: (state.map || map).id, kills: pf.kills, deaths: pf.deaths,
+        won: top.isPlayer, date: new Date().toISOString()
+      };
+      try { matchHistory = window.GuliProgress.record(localStorage, result); }
+      catch (_) { matchHistory = [result, ...matchHistory].slice(0, 50); }
+      try { savedBadges = window.GuliProgress.loadBadges(localStorage); } catch (_) { /* storage unavailable */ }
+    }
+    const summary = window.GuliProgress.summarize(matchHistory, (state.map || map).id);
     overlayBody.innerHTML = `
       <div class="panel">
         <div class="title-bn" style="font-size:44px">খেলা শেষ</div>
         <div class="winner" id="winner-line"></div>
+        <div class="result-summary">এই ম্যাপে সেরা ${bnDigits(summary.best)} · ম্যাচ ${bnDigits(summary.played)} · জয় ${bnDigits(summary.wins)}</div>
         <div class="ranks" id="ranks"></div>
         <div class="results-actions">
           <button class="btn" id="again-btn">আর একবার!</button>
@@ -4986,13 +5103,22 @@
   }
 
   // ---------- Loop ----------
-  let last = performance.now();
+  let last = performance.now(), lastMenuRender = 0;
   function frame(now) {
     let dt = (now - last) / 1000;
     last = now;
-    if (dt > 0.05) dt = 0.05;
-    update(dt);
-    render();
+    // Limit each simulation step while preserving elapsed time on slower frames.
+    dt = Math.max(0, Math.min(dt, 0.15));
+    if (dt === 0) update(0);
+    while (dt > 0) {
+      const step = Math.min(dt, 0.05);
+      update(step);
+      dt -= step;
+    }
+    if (state ? !paused : now - lastMenuRender >= 33) {
+      render();
+      if (!state) lastMenuRender = now;
+    }
     requestAnimationFrame(frame);
   }
 
