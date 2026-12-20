@@ -27,12 +27,14 @@
   const MELEE_CD = 0.55;
   const MELEE_RANGE = 86;
 
-  // Bot difficulty: bots react slower, aim worse, shoot less often and do less damage.
-  const BOT_REACT = 0.5;            // seconds a bot must see a target before it shoots
-  const BOT_AIM_ERR = 0.17;         // random aim error in radians (bigger = easier)
-  const BOT_SNIPE_ERR = 0.07;
-  const BOT_SHOT_MIN = 0.5, BOT_SHOT_MAX = 1.05; // pause between bot shots
-  const BOT_DMG = 0.7;              // bot bullets and bombs do 70% damage
+  // Bot difficulty levels: bots react slower, aim worse, shoot less often and do less damage on easier settings.
+  const BOT_LEVELS = {
+    easy:   { react: 0.85, aimErr: 0.30, snipeErr: 0.13, shotMin: 0.9, shotMax: 1.8, dmg: 0.5 },
+    normal: { react: 0.5,  aimErr: 0.17, snipeErr: 0.07, shotMin: 0.5, shotMax: 1.05, dmg: 0.7 },
+    hard:   { react: 0.3,  aimErr: 0.09, snipeErr: 0.035, shotMin: 0.3, shotMax: 0.7, dmg: 1.0 },
+  };
+  const BOT_DIFF_BN = { easy: 'সহজ', normal: 'মাঝারি', hard: 'কঠিন' };
+  const SPAWN_PROTECT = 1.5;        // seconds of shield after respawn
   const PAD_LAUNCH = 1450;          // jump pad upward speed
   const ZIP_SPEED = 560;            // zipline slide speed
   const SPIKE_DMG = 25;             // spike / hot funnel damage
@@ -79,11 +81,12 @@
 
   // ---------- Player profile / settings (saved in localStorage) ----------
   // Name and character live in guli.name and guli.character (validated on load).
-  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT };
+  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
   try {
     const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
-    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes;
+    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes; Settings.difficulty = prof.difficulty;
   } catch (err) { /* ignore */ }
+  if (!BOT_LEVELS[Settings.difficulty]) Settings.difficulty = 'normal';
   Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
   Settings.bots = Math.max(2, Math.min(4, Math.round(Number(Settings.bots) || 3)));
   Settings.matchMinutes = MATCH_MINUTES.indexOf(Number(Settings.matchMinutes)) !== -1 ? Number(Settings.matchMinutes) : MATCH_MINUTES_DEFAULT;
@@ -100,7 +103,7 @@
     try {
       localStorage.setItem('guli.name', Settings.name);
       localStorage.setItem('guli.character', Settings.character);
-      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, matchMinutes: Settings.matchMinutes }));
+      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
     } catch (err) { /* ignore */ }
   }
   saveProfile();
@@ -137,6 +140,7 @@
   // Top bar: [life + fuel] [timer] [gun card + bomb/gas chip]. Corners: small zoom (left) and settings (right).
   const ZOOMUI = { x: 14, y: 14, w: 84, h: 38 };
   const SETUI = { x: VIEW_W - 16 - 44, y: 14, w: 44, h: 40 };
+  const MUTEUI = { x: SETUI.x - 8 - 44, y: 14, w: 44, h: 40 };
   const HUD_CARDS = {
     fuel: { x: 326, y: 14, w: 208, h: 60 },
     time: { x: 542, y: 14, w: 116, h: 60 },
@@ -378,7 +382,80 @@
     mouse.down = false;
     mouse.prevDown = false;
     resetTouchInput();
+    if (state && !state.over) setPaused(true);
   });
+
+  // Sound unlocks on the first tap / key anywhere (mobile browsers need a user gesture).
+  window.addEventListener('pointerdown', () => Sound.init(), { passive: true });
+  window.addEventListener('touchstart', () => Sound.init(), { passive: true });
+  window.addEventListener('keydown', () => Sound.init());
+
+  // ---------- Pause on tab/app switch, first-time hint, portrait rotate hint ----------
+  const HINT_KEY = 'gulimar_hint_seen';
+  let paused = false, rotatePaused = false, hintOpen = false;
+
+  function setPaused(on) {
+    if (!state || state.over || hintOpen || rotatePaused) on = false;
+    paused = !!on;
+    const el = document.getElementById('pause-screen');
+    if (el) el.classList.toggle('hidden', !paused);
+    if (paused) {
+      Sound.setJet(false);
+      for (const k in keys) keys[k] = false;
+      mouse.down = false; mouse.prevDown = false;
+      resetTouchInput();
+    }
+  }
+  function forceResume() {
+    paused = false;
+    const el = document.getElementById('pause-screen');
+    if (el) el.classList.add('hidden');
+  }
+  function hintSeen() {
+    try { return localStorage.getItem(HINT_KEY) === '1'; } catch (err) { return true; }
+  }
+  function showFirstHint() {
+    if (!state || state.over || hintSeen()) { hintOpen = false; return; }
+    hintOpen = true;
+    const el = document.getElementById('first-hint');
+    if (el) el.classList.remove('hidden');
+    resetTouchInput();
+    mouse.down = false; mouse.prevDown = false;
+  }
+  function hideFirstHint(markSeen) {
+    hintOpen = false;
+    const el = document.getElementById('first-hint');
+    if (el) el.classList.add('hidden');
+    if (markSeen) { try { localStorage.setItem(HINT_KEY, '1'); } catch (err) { /* ignore */ } }
+  }
+  function hideMatchOverlays() {
+    hideFirstHint(false);
+    forceResume();
+    updateRotateHint();
+  }
+  function updateRotateHint() {
+    const el = document.getElementById('rotate-hint');
+    const show = IS_TOUCH && !!state && !state.over && window.innerHeight > window.innerWidth;
+    rotatePaused = show;
+    if (el) el.classList.toggle('show', show);
+    if (show) {
+      forceResume();
+      Sound.setJet(false);
+      for (const k in keys) keys[k] = false;
+      mouse.down = false; mouse.prevDown = false;
+      resetTouchInput();
+    }
+  }
+  window.addEventListener('resize', updateRotateHint);
+  window.addEventListener('orientationchange', () => setTimeout(updateRotateHint, 120));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state && !state.over) setPaused(true);
+    else updateRotateHint();
+  });
+  const hintOkBtn = document.getElementById('first-hint-ok');
+  if (hintOkBtn) hintOkBtn.addEventListener('click', () => { Sound.init(); Sound.play('click'); hideFirstHint(true); });
+  const resumeBtn = document.getElementById('resume-btn');
+  if (resumeBtn) resumeBtn.addEventListener('click', () => { Sound.init(); Sound.play('click'); forceResume(); });
 
   function updateMousePos(e) {
     const rect = canvas.getBoundingClientRect();
@@ -391,6 +468,9 @@
   function setHit(sx, sy) {
     return sx >= SETUI.x && sx <= SETUI.x + SETUI.w && sy >= SETUI.y && sy <= SETUI.y + SETUI.h;
   }
+  function muteHit(sx, sy) {
+    return sx >= MUTEUI.x && sx <= MUTEUI.x + MUTEUI.w && sy >= MUTEUI.y && sy <= MUTEUI.y + MUTEUI.h;
+  }
   function gunHit(sx, sy) {
     return sx >= GUN_HIT.x && sx <= GUN_HIT.x + GUN_HIT.w && sy >= GUN_HIT.y && sy <= GUN_HIT.y + GUN_HIT.h;
   }
@@ -398,7 +478,7 @@
     return sx >= NADE_HIT.x && sx <= NADE_HIT.x + NADE_HIT.w && sy >= NADE_HIT.y && sy <= NADE_HIT.y + NADE_HIT.h;
   }
   function overHud(sx, sy) {
-    return zoomHit(sx, sy) || setHit(sx, sy) || gunHit(sx, sy) || nadeHit(sx, sy);
+    return zoomHit(sx, sy) || setHit(sx, sy) || muteHit(sx, sy) || gunHit(sx, sy) || nadeHit(sx, sy);
   }
   function hudClick(sx, sy) {
     if (!state || state.over) return false;
@@ -411,6 +491,15 @@
     if (setHit(sx, sy)) {
       Sound.init(); Sound.play('click');
       openSettings(true);
+      return true;
+    }
+    if (muteHit(sx, sy)) {
+      Sound.init();
+      Settings.muted = !Settings.muted;
+      Sound.muted = Settings.muted;
+      if (Sound.muted) Sound.setJet(false);
+      saveProfile();
+      if (!Settings.muted) Sound.play('click');
       return true;
     }
     const p = state.player;
@@ -657,7 +746,7 @@
       cooldown: 0, reloadT: 0,
       grenades: GRENADE_MAX, nadeCd: 0, nadeType: 'bomaa',
       meleeCd: 0, meleeSwing: 0,
-      dead: false, respawnTimer: 0, hitFlash: 0,
+      dead: false, respawnTimer: 0, hitFlash: 0, spawnProtect: 0,
       kills: 0, deaths: 0, shootTimer: 0, nadeTimer: 2, focus: null, seenT: 0,
       zip: null, zipCd: 0, spikeCd: 0,
       death: null,
@@ -746,6 +835,9 @@
     resetTouchInput();
     syncTouchNadeLabel();
     mouse.down = false; mouse.prevDown = false;
+    forceResume();
+    showFirstHint();
+    updateRotateHint();
     retargetZoom(player, true);
     const cam = state.camera;
     const z0 = state.zoom, visW = VIEW_W / z0, visH = VIEW_H / z0;
@@ -828,7 +920,7 @@
       const shot = {
         x: ox, y: oy,
         vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
-        owner: e, dmg: e.isPlayer ? def.dmg : Math.max(1, Math.round(def.dmg * BOT_DMG)),
+        owner: e, dmg: e.isPlayer ? def.dmg : Math.max(1, Math.round(def.dmg * (BOT_LEVELS[Settings.difficulty] || BOT_LEVELS.normal).dmg)),
         life: baseLife * (def.pellets > 1 || def.kind === 'flame' ? 0.85 + Math.random() * 0.3 : 1),
         kind: def.kind, color: def.color, wkey: slot.key,
       };
@@ -900,6 +992,7 @@
 
   function damage(f, amount, source, kind) {
     if (f.dead) return;
+    if (f.spawnProtect > 0) return; // spawn shield after respawn
     f.hp -= amount;
     f.hitFlash = 0.15;
     if (f.rig) f.rig.flash = 0.08;
@@ -935,6 +1028,10 @@
       const lines = KILL_LINES[kind] || (kind === 'rocket' ? KILL_LINES.bajrapat : null) || ['ধপাস!'];
       entry = { t: 0, kills: true, killer: null, victim, text: randPick(lines), own: victim.isPlayer, ownKill: false, kind: kind || '' };
     }
+    // Same killer + victim + weapon message already showing: replace it instead of repeating.
+    const dedupeKey = (killer && killer !== victim ? killer.name : '') + '>' + victim.name + '>' + (kind || '');
+    state.feed = state.feed.filter((e) => !(e.kills && e.dedupeKey === dedupeKey));
+    entry.dedupeKey = dedupeKey;
     state.feed.unshift(entry);
     if (state.feed.length > 5) state.feed.pop();
   }
@@ -954,7 +1051,7 @@
         f.vx += nx * push;
         f.vy += ny * push - 140 * fall;
         if (f !== owner && d < radius * 0.88) {
-          const k = owner && !owner.isPlayer ? BOT_DMG : 1;
+          const k = owner && !owner.isPlayer ? (BOT_LEVELS[Settings.difficulty] || BOT_LEVELS.normal).dmg : 1;
           damage(f, Math.max(1, Math.round((dmg * fall + 10) * k)), owner, kind);
         }
       }
@@ -997,7 +1094,7 @@
     f.vx = 0; f.vy = 0;
     f.hp = f.maxHp;
     f.fuel = FUEL_MAX; f.fuelWait = 0;
-    f.dead = false; f.hitFlash = 0; f.jetting = false;
+    f.dead = false; f.hitFlash = 0; f.jetting = false; f.spawnProtect = SPAWN_PROTECT;
     f.grounded = false; f.blockedX = 0;
     f.aim = 0; f.focus = null; f.seenT = 0;
     f.bubble = null;
@@ -1777,6 +1874,7 @@
       if (b.respawnTimer <= 0) respawn(b);
       return;
     }
+    const bt = BOT_LEVELS[Settings.difficulty] || BOT_LEVELS.normal;
     b.shootTimer -= dt;
     b.nadeTimer -= dt;
     if (b.repathT > 0) b.repathT -= dt;
@@ -1959,11 +2057,11 @@
       if (foeDist < 64 && b.meleeCd <= 0) {
         b.aim = aimTarget;
         melee(b);
-      } else if (vis && b.seenT >= BOT_REACT && b.shootTimer <= 0 && b.cooldown <= 0 && b.reloadT <= 0) {
-        const err = kind === 'sniper' || kind === 'bansh' ? BOT_SNIPE_ERR : kind === 'flame' ? 0.24 : BOT_AIM_ERR;
+      } else if (vis && b.seenT >= bt.react && b.shootTimer <= 0 && b.cooldown <= 0 && b.reloadT <= 0) {
+        const err = kind === 'sniper' || kind === 'bansh' ? bt.snipeErr : kind === 'flame' ? Math.max(0.2, bt.aimErr * 1.4) : bt.aimErr;
         b.aim = aimTarget + (Math.random() - 0.5) * 2 * err;
         fire(b);
-        b.shootTimer = BOT_SHOT_MIN + Math.random() * (BOT_SHOT_MAX - BOT_SHOT_MIN);
+        b.shootTimer = bt.shotMin + Math.random() * (bt.shotMax - bt.shotMin);
       }
       if (b.grenades > 0 && b.nadeTimer <= 0 && foeDist > 170 && foeDist < 560 && !vis) {
         b.aim = Math.atan2((foe.y - 20) - (b.y - 8), dx);
@@ -2247,12 +2345,14 @@
   // ---------- Main update ----------
   function update(dt) {
     if (!state) { menuT += dt; return; }
+    if (paused || rotatePaused) { Sound.setJet(false); return; }
     updateEffects(dt);
     state.shake = Math.max(0, state.shake - 55 * dt);
     for (const f of state.feed) f.t += dt;
     state.feed = state.feed.filter((f) => f.t < 2.8);
     if (state.hitmark) { state.hitmark.t -= dt; if (state.hitmark.t <= 0) state.hitmark = null; }
     for (const f of state.fighters) {
+      if (f.spawnProtect > 0) f.spawnProtect = Math.max(0, f.spawnProtect - dt);
       if (f.bubble) { f.bubble.t += dt; if (f.bubble.t >= 1.5) f.bubble = null; }
       updateRig(f, dt, charById(f.charId));
     }
@@ -2265,6 +2365,7 @@
 
     // 3-2-1 countdown before the match starts. Gameplay values do not change.
     if (state.countdown > 0) {
+      if (hintOpen) { updateCamera(dt); return; } // wait while the first-time hint is open
       state.countdown -= dt;
       const n = Math.ceil(state.countdown);
       if (n !== state.cdShown) {
@@ -2927,6 +3028,8 @@
   // Lazy art probe. Missing files fall back to placeholder art with one warning.
   function ensureArt(def) {
     if (def._art) return def._art;
+    // No art files configured: use the built-in placeholder art silently (no failed requests).
+    if (!def.art) { def._art = { ready: false, warned: true, imgs: {}, pivots: null, extraStr: '' }; return def._art; }
     const st = { ready: false, warned: false, imgs: {}, pivots: null, extraStr: '' };
     def._art = st;
     if (def.art && def.art.parts && def.art.parts.extras) st.extraStr = '|' + def.art.parts.extras.join('|') + '|';
@@ -3436,6 +3539,18 @@
     ctx.fillStyle = '#fff4dc'; ctx.fillRect(bx, by, bw, 5);
     ctx.fillStyle = f.hp > 50 ? PAL.greenLt : f.hp > 25 ? PAL.yellow : PAL.red;
     ctx.fillRect(bx, by, bw * Math.max(0, f.hp) / f.maxHp, 5);
+
+    // Respawn shield ring (1.5 s, shimmering)
+    if (f.spawnProtect > 0) {
+      const sc = f.isPlayer ? PAL.blue : PAL.yellow;
+      ctx.save();
+      ctx.globalAlpha = 0.55 + 0.25 * Math.sin(f.spawnProtect * 16);
+      ctx.strokeStyle = sc; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(f.x, f.y, 34, 46, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = sc; ctx.fill();
+      ctx.restore();
+    }
   }
 
   // Speech bubble above the head (kill line / death line, about 1.5 s).
@@ -3729,6 +3844,34 @@
     gearGlyph(SETUI.x + SETUI.w / 2, SETUI.y + SETUI.h / 2 + 1, 11, PAL.ink);
   }
 
+  // Small speaker icon for the sound/mute button.
+  function speakerGlyph(gx, gy, r, col, muted) {
+    ctx.fillStyle = col; ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(gx - r, gy - r * 0.35);
+    ctx.lineTo(gx - r * 0.4, gy - r * 0.35);
+    ctx.lineTo(gx + r * 0.15, gy - r * 0.85);
+    ctx.lineTo(gx + r * 0.15, gy + r * 0.85);
+    ctx.lineTo(gx - r * 0.4, gy + r * 0.35);
+    ctx.lineTo(gx - r, gy + r * 0.35);
+    ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    if (muted) {
+      ctx.beginPath(); ctx.moveTo(gx + r * 0.55, gy - r * 0.45); ctx.lineTo(gx + r * 1.15, gy + r * 0.45); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(gx + r * 1.15, gy - r * 0.45); ctx.lineTo(gx + r * 0.55, gy + r * 0.45); ctx.stroke();
+    } else {
+      ctx.beginPath(); ctx.arc(gx + r * 0.35, gy, r * 0.42, -0.85, 0.85); ctx.stroke();
+      ctx.beginPath(); ctx.arc(gx + r * 0.35, gy, r * 0.85, -0.8, 0.8); ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  // Sound on/off button next to settings (works on touch and desktop).
+  function drawSoundUI() {
+    panel(MUTEUI.x, MUTEUI.y, MUTEUI.w, MUTEUI.h, 12);
+    speakerGlyph(MUTEUI.x + 19, MUTEUI.y + MUTEUI.h / 2 + 1, 8, Settings.muted ? '#8b9a95' : PAL.ink, Settings.muted);
+  }
+
   function drawHUD() {
     const p = state.player;
     ctx.textBaseline = 'middle';
@@ -3846,6 +3989,7 @@
     // Corner buttons: zoom (left) and settings (right)
     drawZoomUI();
     drawSettingsUI();
+    drawSoundUI();
 
     // Kill feed: one small line at top centre (like Mini Militia): "killer মারছে victimকে weapon দিয়ে". Fades out fast.
     ctx.textBaseline = 'middle';
@@ -4336,11 +4480,12 @@
   }
 
   function menuRulesText() {
-    return bnDigits(Settings.matchMinutes) + ' মিনিটের ম্যাচ · সবচেয়ে বেশি কিল যে করবে, সে-ই জিতবে।';
+    return bnDigits(Settings.matchMinutes) + ' মিনিটের ম্যাচ · বট: ' + (BOT_DIFF_BN[Settings.difficulty] || BOT_DIFF_BN.normal) + ' · সবচেয়ে বেশি কিল যে করবে, সে-ই জিতবে।';
   }
 
   function showMenu() {
     state = null;
+    hideMatchOverlays();
     selectOpen = false;
     cancelAnimationFrame(PV.raf);
     clearTimeout(selCloseTimer);
@@ -4355,6 +4500,8 @@
       </button>`).join('');
     const botChips = [2, 3, 4].map((n) => `
       <button class="chip ${n === Settings.bots ? 'on' : ''}" data-bots="${n}">${n}</button>`).join('');
+    const diffChips = ['easy', 'normal', 'hard'].map((d) => `
+      <button class="chip ${d === Settings.difficulty ? 'on' : ''}" data-diff="${d}">${BOT_DIFF_BN[d]}</button>`).join('');
     overlayBody.innerHTML = `
       <div class="menu">
         <div class="hero">
@@ -4369,6 +4516,10 @@
           <div class="field">
             <span class="flabel">বট</span>
             <div class="chips" id="bot-pick">${botChips}</div>
+          </div>
+          <div class="field">
+            <span class="flabel">বটের কঠিনতা</span>
+            <div class="chips" id="diff-pick">${diffChips}</div>
           </div>
           <div class="field">
             <span class="flabel">মোড</span>
@@ -4409,6 +4560,17 @@
         Settings.bots = Number(b.dataset.bots);
         saveProfile();
         document.querySelectorAll('#bot-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
+      });
+    });
+    document.querySelectorAll('#diff-pick .chip').forEach((b) => {
+      b.addEventListener('click', () => {
+        uiSound();
+        const d = b.dataset.diff;
+        Settings.difficulty = BOT_LEVELS[d] ? d : 'normal';
+        saveProfile();
+        document.querySelectorAll('#diff-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
+        const mr = document.getElementById('menu-rules');
+        if (mr) mr.textContent = menuRulesText();
       });
     });
     const tp = document.getElementById('time-pick');
@@ -4757,6 +4919,7 @@
 
   function showResults() {
     state.over = true;
+    hideMatchOverlays();
     selectOpen = false;
     showChip(false);
     const sorted = [...state.fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
@@ -4799,6 +4962,7 @@
   }
 
   function startGame() {
+    hideMatchOverlays();
     const name = cleanName(Settings.name) || randomName();
     Settings.name = name;
     if (!CHARACTERS.some((c) => c.id === Settings.character)) Settings.character = DEFAULT_CHAR;
@@ -4837,7 +5001,7 @@
     state: () => state, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
     WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
     zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
-    menuRulesText, openHelp, openCredits, showMenu, newMatch,
+    menuRulesText, openHelp, openCredits, showMenu, newMatch, setPaused, updateRotateHint, hideFirstHint,
     damage, kill, explode, fire, throwGrenade, respawn,
     nav: () => NAV, nodeAtFighter, destNodeFor, pickLoot, navPathTo, findEdge, buildNav,
     tick: (dt) => { updatePreview(dt); drawPreviewFrame(); },

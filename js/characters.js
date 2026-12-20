@@ -1,32 +1,10 @@
 /* Guli Mar — character data (single source of truth for all 12 playable characters).
    Cosmetic only: every character has the same hitbox, speed, health and damage.
-   Art paths point to assets/characters/<id>/ ; when a file is missing the game falls back to placeholder art. */
+   Characters are drawn with the built-in placeholder art (no image files needed, fully offline). */
 (function () {
   'use strict';
 
   const DEFAULT_ORDER = ['extras', 'jetpack', 'armBack', 'legBack', 'torso', 'head', 'headwear', 'legFront', 'armFront'];
-
-  function art(id, extras) {
-    const base = 'assets/characters/' + id + '/';
-    const part = (n) => base + 'parts/' + n + '.png';
-    return {
-      sheet: base + 'sheet.png',
-      portrait: base + 'portrait.png',
-      parts: {
-        head: part('head'),
-        head_blink: part('head_blink'),
-        headwear: part('headwear'),
-        torso: part('torso'),
-        upperArm: part('upperArm'),
-        forearmRelaxed: part('forearmRelaxed'),
-        forearmGrip: part('forearmGrip'),
-        thigh: part('thigh'),
-        shin: part('shin'),
-        extras: (extras || []).map(part),
-      },
-      pivots: base + 'pivots.json',
-    };
-  }
 
   // Random name list for the select screen and for bots.
   window.GULI_NAMES = [
@@ -43,7 +21,6 @@
       lines: { kill: ['নিশানা একদম পাক্কা!'], die: ['আবার আসছি, দেখে নিস!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'headwear', stiffness: 0.15, damping: 0.8 }, { part: 'sash', stiffness: 0.22, damping: 0.75 }],
-      art: art('durjoy', []),
     },
     {
       id: 'kalu', nameBn: 'কালু ডাকাত', nameEn: 'Kalu Dakat', hat: 'mask', scale: 1.0,
@@ -53,7 +30,6 @@
       lines: { kill: ['সব রেখে যা!'], die: ['আজ রাতটাই খারাপ!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'headwear', stiffness: 0.14, damping: 0.82 }, { part: 'sash', stiffness: 0.2, damping: 0.8 }],
-      art: art('kalu', []),
     },
     {
       id: 'rickshawala', nameBn: 'রিকশাওয়ালা', nameEn: 'Rickshawala', hat: 'headband', scale: 1.0,
@@ -63,7 +39,6 @@
       lines: { kill: ['সরেন সরেন, হর্ন শুনেন না?'], die: ['ভাড়াটা তো দিলেন না!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'headwear', stiffness: 0.16, damping: 0.78 }, { part: 'scarf', stiffness: 0.2, damping: 0.8 }],
-      art: art('rickshawala', []),
     },
     {
       id: 'chor', nameBn: 'চোর', nameEn: 'Chor', hat: 'hood', scale: 1.0,
@@ -73,7 +48,6 @@
       lines: { kill: ['কখন নিলাম টেরই পেলি না!'], die: ['ধরা পড়লাম... থলেটা কই?'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'extras', stiffness: 0.2, damping: 0.7 }, { part: 'headwear', stiffness: 0.15, damping: 0.8 }],
-      art: art('chor', ['sack', 'pot', 'clock']),
     },
     {
       id: 'sardar', nameBn: 'সরদার', nameEn: 'Sardar', hat: 'pagri', scale: 1.0,
@@ -83,7 +57,6 @@
       lines: { kill: ['সরদারের মুখে মুখে তর্ক?'], die: ['আমার পাড়ায় আমাকেই!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'shawl', stiffness: 0.18, damping: 0.8 }, { part: 'chain', stiffness: 0.3, damping: 0.7 }],
-      art: art('sardar', ['shawl']),
     },
     {
       id: 'jallad', nameBn: 'জল্লাদ', nameEn: 'Jallad', hat: 'tallhood', scale: 1.0,
@@ -93,7 +66,6 @@
       lines: { kill: ['হুম্ম।'], die: ['ওহ্ হো…'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'headwear', stiffness: 0.12, damping: 0.85 }, { part: 'cloth', stiffness: 0.15, damping: 0.82 }],
-      art: art('jallad', ['shoulderCloth']),
     },
     {
       id: 'shikkhok', nameBn: 'শিক্ষক', nameEn: 'Shikkhok', hat: 'bald', scale: 1.0,
@@ -103,7 +75,6 @@
       lines: { kill: ['এবার পড়া মুখস্থ হলো?'], die: ['ছাতাটা কই, ছাতাটা!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'shawl', stiffness: 0.18, damping: 0.8 }, { part: 'umbrella', stiffness: 0.2, damping: 0.78 }],
-      art: art('shikkhok', ['umbrella', 'shawl']),
     },
     {
       id: 'krishok', nameBn: 'কৃষক', nameEn: 'Krishok', hat: 'japi', scale: 1.0,
@@ -113,7 +84,6 @@
       lines: { kill: ['ফসল কাটলাম!'], die: ['আমার ধান...!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'gamcha', stiffness: 0.2, damping: 0.78 }],
-      art: art('krishok', ['gamcha']),
     },
     {
       id: 'jele', nameBn: 'জেলে', nameEn: 'Jele', hat: 'wrap', scale: 1.0,
@@ -123,7 +93,6 @@
       lines: { kill: ['জালে পড়লি!'], die: ['ইলিশটা পড়ে গেল!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'headwear', stiffness: 0.15, damping: 0.8 }, { part: 'net', stiffness: 0.22, damping: 0.72 }, { part: 'fish', stiffness: 0.3, damping: 0.7 }],
-      art: art('jele', ['net', 'fish', 'polo']),
     },
     {
       id: 'baul', nameBn: 'বাউল', nameEn: 'Baul', hat: 'bun', scale: 1.0, chibi: true,
@@ -133,7 +102,6 @@
       lines: { kill: ['গান শেষ, খেলাও শেষ!'], die: ['সুর কেটে গেল...'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'robe', stiffness: 0.2, damping: 0.78 }, { part: 'sash', stiffness: 0.18, damping: 0.8 }],
-      art: art('baul', ['ektara']),
     },
     {
       id: 'kuli', nameBn: 'কুলি', nameEn: 'Kuli', hat: 'pad', scale: 1.0, chibi: true,
@@ -143,7 +111,6 @@
       lines: { kill: ['মাল নামালাম!'], die: ['বাক্সটা ধরো, ফেলো না!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'gamcha', stiffness: 0.18, damping: 0.8 }, { part: 'rope', stiffness: 0.25, damping: 0.75 }],
-      art: art('kuli', ['gamcha']),
     },
     {
       id: 'chawala', nameBn: 'চাওয়ালা', nameEn: 'Chawala', hat: 'cap', scale: 1.0, chibi: true,
@@ -153,7 +120,6 @@
       lines: { kill: ['গরম চা, গরম গুলি!'], die: ['চা ছলকে গেল!'] },
       drawOrder: DEFAULT_ORDER,
       secondary: [{ part: 'kettle', stiffness: 0.3, damping: 0.7 }, { part: 'towel', stiffness: 0.2, damping: 0.78 }],
-      art: art('chawala', ['tray', 'towel']),
     },
   ];
 })();
