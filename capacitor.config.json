@@ -1,0 +1,9 @@
+{
+  "appId": "com.imran.gulimar",
+  "appName": "গুলিমার",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

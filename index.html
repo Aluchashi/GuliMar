@@ -5,11 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>গুলিমার — Guli Mar</title>
   <link rel="stylesheet" href="style.css?v=26" />
-  <link rel="stylesheet" href="style-refinements.css?v=1" />
+  <link rel="stylesheet" href="style-refinements.css?v=5" />
+  <link rel="stylesheet" href="style-menu.css?v=3" />
 </head>
 <body>
+  <canvas id="scene-backdrop" width="160" height="90" aria-hidden="true"></canvas>
   <canvas id="game" aria-label="গুলিমার খেলার পর্দা"></canvas>
   <button id="match-pause" class="match-pause hidden" type="button">Ⅱ বিরতি</button>
+  <button id="pickup-prompt" class="pickup-prompt hidden" type="button" aria-label="সুইচ">সুইচ</button>
 
   <div id="touch">
     <div class="tjoy tleft" id="joy-move">
@@ -17,17 +20,18 @@
       <div class="tknob" id="joy-move-knob"></div>
       <span class="tlbl">চলা · উপরে জেট</span>
     </div>
-    <button class="tbtn tjet" id="btn-jet" data-k="jet" type="button">জেট</button>
     <div class="tjoy tright" id="joy-aim">
       <div class="tbase"></div>
       <div class="tknob" id="joy-aim-knob"></div>
       <span class="tlbl">নিশানা · গুলি</span>
     </div>
     <div class="tacts">
-      <button class="tbtn small" data-k="switch" type="button">অস্ত্র</button>
-      <button class="tbtn small" data-k="reload" type="button">রিলোড</button>
-      <button class="tbtn small" data-k="melee" type="button">লাঠি</button>
-      <button class="tbtn small" id="btn-nade" data-k="nade" type="button">বোমা</button>
+      <button class="tbtn" id="btn-melee" data-k="melee" type="button" aria-label="লাঠি">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M9 31L29 9" stroke="currentColor" stroke-width="8" stroke-linecap="round"/><path d="M12 28l4 4m8-18 4 4" stroke="#ffc93c" stroke-width="2"/></svg>
+      </button>
+      <button class="tbtn" id="btn-nade" data-k="nade" type="button" aria-label="বোমা">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="18" cy="24" r="11" fill="currentColor"/><path d="M17 13l4-5 5 4-4 5M25 9q2-7 8-4" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M33 2v5m-3-2h6" stroke="#ffc93c" stroke-width="2"/></svg>
+      </button>
     </div>
   </div>
 
@@ -39,7 +43,7 @@
     <div class="fh-card">
       <div class="fh-title">শুরু করার আগে</div>
       <div class="fh-row"><b>চলা</b> বাঁয়ের জয়স্টিক / A-D</div>
-      <div class="fh-row"><b>উড়া</b> জয়স্টিক উপরে / জেট বাটন / Space</div>
+      <div class="fh-row"><b>উড়া</b> জয়স্টিক উপরে / Space</div>
       <div class="fh-row"><b>গুলি</b> ডানের জয়স্টিক / মাউস ক্লিক</div>
       <div class="fh-row"><b>জুম</b> উপরে বাঁ কোণের বাটনে ট্যাপ: 1x → 2x → 4x → 7x</div>
       <div class="fh-row"><b>বোমা</b> বোমার আইকনে ট্যাপ: বোমা ↔ পাদ</div>
@@ -72,9 +76,34 @@
     </div>
   </div>
 
+  <div id="tour" class="hidden" role="dialog" aria-modal="true" aria-label="গেম ঘুরে দেখো">
+    <div class="tour-box">
+      <div class="tour-shot clear" id="tour-shot">
+        <img id="tour-img" src="assets/tour-hud.png" alt="খেলার পর্দা" draggable="false" />
+        <svg class="tour-dim" id="tour-dim" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="tour-dim-path" d="" fill="rgba(4,27,24,0.64)" fill-rule="evenodd" /></svg>
+        <div class="tour-hot" id="tour-hot"></div>
+      </div>
+      <div class="tour-side">
+        <div class="tour-count" id="tour-count"></div>
+        <div class="tour-title" id="tour-title"></div>
+        <div class="tour-text" id="tour-text"></div>
+        <div class="tour-dots" id="tour-dots"></div>
+        <div class="tour-nav">
+          <button class="btn alt sm" id="tour-prev" type="button">আগের</button>
+          <button class="btn sm" id="tour-next" type="button">পরের</button>
+          <button class="btn sm" id="tour-play" type="button">খেলা শুরু করো</button>
+        </div>
+      </div>
+      <button class="ibtn small tour-close" id="tour-close" type="button" aria-label="বন্ধ">✕</button>
+    </div>
+  </div>
+
   <div id="loading" class="loading hidden">
     <div class="load-spinner" aria-hidden="true"></div>
     <div class="load-text">তৈরি হচ্ছে…</div>
+  </div>
+  <div id="brand-splash" class="brand-splash" role="status" aria-label="গুলিমার শুরু হচ্ছে">
+    <div class="splash-mark"><span class="title-bn">গুলিমার</span></div>
   </div>
 
   <script src="js/weapons.js?v=26"></script>
@@ -82,6 +111,7 @@
   <script src="js/characters.js?v=26"></script>
   <script src="js/mapart.js?v=26"></script>
   <script src="js/progress.js?v=27"></script>
-  <script src="js/game.js?v=27"></script>
+  <script src="js/game.js?v=31"></script>
+  <script src="js/control-layout.js?v=2"></script>
 </body>
 </html>

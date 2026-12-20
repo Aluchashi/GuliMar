@@ -75,3 +75,244 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
 @media (pointer: coarse) {
   .match-pause, .practice-keys { display: none; }
 }
+
+/* Keep the play area at 16:9 and extend its colors into the device margins. */
+#scene-backdrop {
+  position: fixed;
+  inset: -3%;
+  width: 106%;
+  height: 106%;
+  filter: blur(14px) brightness(.72);
+  pointer-events: none;
+}
+#game { position: relative; }
+
+.brand-mark { display: block; width: 100%; height: auto; overflow: visible; }
+.brand-word { font-family: var(--font-disp); letter-spacing: 0; }
+.brand-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(ellipse at center, #0b8f6a, #00453a 65%, #0b2a24);
+  color: var(--cream);
+  cursor: pointer;
+}
+.brand-splash.hidden { display: none; }
+.splash-mark {
+  width: min(52vw, 55vh, 500px);
+  animation: brand-arrive 1.3s cubic-bezier(.2,.7,.2,1) both;
+}
+.splash-caption { font-size: clamp(14px, 2.6vh, 24px); font-weight: 700; opacity: .85; }
+@keyframes brand-arrive {
+  0% { opacity: 0; transform: scale(.72) translateY(12px); }
+  55% { opacity: 1; transform: scale(1.05); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* The main menu uses a single 16:9 surface at every landscape size. */
+#overlay:has(.menu) { padding: 0; align-items: center; overflow: hidden; }
+#overlay-body:has(.menu) {
+  width: min(100vw, 177.7778vh);
+  height: min(100vh, 56.25vw);
+  container-type: size;
+}
+#overlay .menu {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  padding: 1.5% 3%;
+  display: grid;
+  grid-template-rows: 20% 39% 23% 12%;
+  gap: 1%;
+  align-items: stretch;
+}
+#overlay .hero { position: relative; min-height: 0; }
+#overlay .logo-wrap {
+  width: 31%;
+  height: 100%;
+  max-height: 100%;
+  animation: none;
+}
+#overlay .logo-wrap .brand-mark { width: 100%; height: 100%; }
+#overlay .pchip {
+  position: absolute;
+  top: 8%;
+  right: 0;
+  min-height: 0;
+  padding: .25em .7em .25em .3em;
+  font-size: clamp(12px, 2.3cqh, 22px);
+}
+#overlay .pchip canvas { width: 2.3em; height: 2.3em; }
+#overlay .maps {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1.2%;
+}
+#overlay .map-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+  padding: 3%;
+  border-width: 2px;
+  border-radius: 12px;
+  transform: none;
+  overflow: hidden;
+}
+#overlay .map-card.sel { transform: none; box-shadow: 0 0 0 2px var(--yellow), 0 4px 0 var(--ink); }
+#overlay .map-card .mthumb {
+  width: 100%;
+  height: 68%;
+  min-height: 0;
+  aspect-ratio: auto;
+  object-fit: cover;
+}
+#overlay .map-card .mname { font-size: clamp(15px, 3.2cqh, 32px); margin-top: .15em; }
+#overlay .map-card .msub, #overlay .map-card .mbest { font-size: clamp(11px, 2.2cqh, 19px); line-height: 1.15; }
+#overlay .map-card .msub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#overlay .setup {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 2.6fr 1.25fr 1fr;
+  align-items: stretch;
+  gap: 1%;
+  min-height: 0;
+}
+#overlay .field {
+  min-width: 0;
+  padding: 2% 3%;
+  justify-content: center;
+  gap: .3em;
+  border-width: 2px;
+  border-radius: 12px;
+  font-size: clamp(12px, 2.7cqh, 22px);
+}
+#overlay .flabel, #overlay .chip, #overlay .tsel { font-size: inherit; }
+#overlay .chips { gap: .3em; flex-wrap: nowrap; }
+#overlay .chip { padding: .25em .45em; min-width: 0; }
+#overlay .chip small { font-size: .7em; }
+#overlay .field:has(#mode-pick) { grid-column: 1; grid-row: 1; }
+#overlay .field:has(#diff-pick) { grid-column: 2; grid-row: 1; }
+#overlay .field-time { grid-column: 3; grid-row: 1; }
+#overlay .field:has(#mode-pick) .chip { flex-direction: column; gap: 0; line-height: 1.15; }
+#overlay .menu > .rules, #overlay .result-summary, #overlay .achievement-list { display: none; }
+#overlay .actions { margin: 0; display: flex; align-items: center; justify-content: center; gap: 1%; }
+#overlay .actions .btn, #overlay .actions .ibtn {
+  height: 85%;
+  min-height: 0;
+  font-size: clamp(12px, 2.8cqh, 32px);
+}
+#overlay .actions .ibtn { width: auto; aspect-ratio: 1; }
+
+.control-layout-btn { width: 100%; margin-top: 12px; font-size: 18px; }
+body.editing-controls #touch { display: block; z-index: 41; }
+body.editing-controls #touch .tjoy, body.editing-controls #touch .tbtn {
+  outline: 2px dashed #ffc93c;
+  cursor: move;
+  touch-action: none;
+}
+.control-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(4, 27, 24, .45);
+  pointer-events: none;
+}
+.control-editor .editor-panel {
+  pointer-events: auto;
+  position: absolute;
+  z-index: 42;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(92vw, 520px);
+  padding: 8px 12px;
+  background: var(--cream);
+  border: var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.editor-panel input { width: 100px; }
+.editor-panel button, .editor-panel select { font: inherit; padding: 4px 8px; }
+.editor-panel .editor-selected { color: var(--red-dk); }
+
+#touch { --joy-size: 152px; --joy-edge: 14px; --joy-bottom: 14px; }
+#touch .tacts { position: static; display: block; pointer-events: none; }
+#touch .tacts .tbtn {
+  position: absolute;
+  bottom: calc(var(--joy-bottom) + var(--joy-size) * .32);
+  width: clamp(38px, 10vh, 58px);
+  height: clamp(38px, 10vh, 58px);
+  padding: 5px;
+  border-radius: 50%;
+  pointer-events: auto;
+}
+#touch #btn-nade { left: calc(var(--joy-edge) + var(--joy-size) + 5px); }
+#touch #btn-melee { right: calc(var(--joy-edge) + var(--joy-size) + 5px); }
+#touch .tbtn svg { width: 100%; height: 100%; pointer-events: none; }
+.pickup-prompt {
+  position: fixed;
+  z-index: 8;
+  transform: translate(-50%, -50%);
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  padding: 5px 12px;
+  background: var(--yellow);
+  color: var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+  font: 700 16px var(--font-body);
+  white-space: nowrap;
+}
+.pickup-prompt.hidden { display: none; }
+.pickup-prompt:not(.hidden) { animation: prompt-appear .22s ease-out both; }
+@keyframes prompt-appear { from { opacity: 0; } to { opacity: 1; } }
+.avatar-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: var(--line);
+  border-radius: 16px;
+  background: var(--cream);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  font: 700 clamp(15px, 2.6vh, 24px) var(--font-body);
+  cursor: pointer;
+}
+.avatar-open .ac-port { display: inline-flex; }
+.avatar-open canvas { width: clamp(36px, 7vh, 64px); height: auto; border-radius: 50%; }
+@media (max-width: 760px) {
+  #touch { --joy-size: 134px; --joy-edge: 8px; --joy-bottom: 10px; }
+}
+@media (max-height: 430px) {
+  #touch { --joy-size: 124px; --joy-bottom: 6px; }
+}
+
+/* The camera expands to the available landscape viewport around the 16:9 core. */
+#scene-backdrop { display: none; }
+@media (orientation: landscape) {
+  #game { width: 100vw; height: 100vh; height: 100dvh; }
+  #overlay-body:has(.menu) { width: 100vw; height: 100vh; height: 100dvh; }
+  #overlay .menu { padding: 1.5% 3%; }
+  #overlay .logo-wrap { width: 34%; max-width: 480px; }
+}
+

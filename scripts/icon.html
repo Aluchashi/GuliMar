@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<title>Guli Mar icon</title>
+<style>
+  @font-face { font-family: "Hind Siliguri"; font-weight: 700; src: url("../fonts/hind-siliguri-700-bengali.woff2") format("woff2"); }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  svg { display: block; width: 100vw; height: 100vh; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+  const mode = new URLSearchParams(location.search).get('m') || 'fg';
+  let bg = '';
+  if (mode === 'full') {
+    bg = `<rect x="0" y="0" width="108" height="108" rx="21" fill="url(#bg)"/>
+          <rect x="1.5" y="1.5" width="105" height="105" rx="19.6" fill="none" stroke="#0b2a24" stroke-width="3"/>`;
+  } else if (mode === 'round') {
+    bg = `<circle cx="54" cy="54" r="53.5" fill="url(#bg)"/>
+          <circle cx="54" cy="54" r="52" fill="none" stroke="#0b2a24" stroke-width="3"/>`;
+  }
+  const scale = mode === 'fg' ? 0.92 : mode === 'round' ? 0.78 : 0.86;
+  const content = `
+    <path d="M21 70 Q54 79 87 70 L83 81 Q54 88.5 25 81 Z" fill="url(#rb)" stroke="#0b2a24" stroke-width="2.4" stroke-linejoin="round"/>
+    <circle cx="54" cy="30" r="19.5" fill="#006a4e" stroke="#0b2a24" stroke-width="3.2"/>
+    <circle cx="54" cy="30" r="17.2" fill="#ffc93c" stroke="#fff4dc" stroke-width="1.3"/>
+    <image href="../assets/durjoy-portrait.png" x="38.4" y="14.8" width="30.6" height="32.64" preserveAspectRatio="xMidYMid meet"/>
+    <g font-family="'Hind Siliguri','Nirmala UI',sans-serif" font-weight="700" text-anchor="middle" stroke-linejoin="round">
+      <text x="54" y="68.6" font-size="18" fill="#0b2a24" stroke="#0b2a24" stroke-width="5.8">গুলিমার</text>
+      <text x="54" y="67.2" font-size="18" fill="url(#gold)" stroke="#fff4dc" stroke-width="1.4">গুলিমার</text>
+    </g>`;
+  document.getElementById('root').innerHTML = `
+    <svg viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="গুলিমার">
+      <defs>
+        <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffc93c"/><stop offset="1" stop-color="#f28b25"/>
+        </linearGradient>
+        <linearGradient id="rb" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#d92138"/><stop offset="1" stop-color="#9c1226"/>
+        </linearGradient>
+        <radialGradient id="bg" cx=".5" cy=".28" r=".9">
+          <stop offset="0" stop-color="#149574"/><stop offset=".5" stop-color="#075a47"/><stop offset="1" stop-color="#03342c"/>
+        </radialGradient>
+      </defs>
+      ${bg}
+      <g transform="translate(54 54) scale(${scale}) translate(-54 -46)">${content}</g>
+    </svg>`;
+  document.title = 'ready-' + mode;
+})();
+</script>
+</body>
+</html>

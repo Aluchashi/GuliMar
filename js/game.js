@@ -5,16 +5,16 @@
   // ---------- Setup ----------
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
-  const VIEW_W = 1280, VIEW_H = 720;
+  let VIEW_W = 1280, VIEW_H = 720;
   canvas.width = VIEW_W;
   canvas.height = VIEW_H;
 
   let WORLD = { w: 5973, h: 2631 };
   // Cheap deterministic hash for decoration placement (no allocations).
   function hash2(a, b) { const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return s - Math.floor(s); }
-  const GRAVITY = 1900;
-  const MOVE_ACCEL = 2800, MOVE_MAX = 330;
-  const JET_ACCEL = 4200, JET_MAX_RISE = 420;
+  const GRAVITY = 1300;
+  const MOVE_ACCEL = 1100, MOVE_MAX = 250;
+  const JET_ACCEL = 2600, JET_MAX_RISE = 300;
   const FUEL_MAX = 100, FUEL_BURN = 34, FUEL_REGEN = 22, FUEL_REGEN_DELAY = 0.35;
   const EW = 30, EH = 46;
   const MATCH_TIME = 300;
@@ -34,9 +34,9 @@
     hard:   { react: 0.3,  aimErr: 0.09, snipeErr: 0.035, shotMin: 0.3, shotMax: 0.7, dmg: 1.0 },
   };
   const BOT_DIFF_BN = { easy: 'সহজ', normal: 'মাঝারি', hard: 'কঠিন' };
-  const SPAWN_PROTECT = 1.5;        // seconds of shield after respawn
-  const PAD_LAUNCH = 1450;          // jump pad upward speed
-  const ZIP_SPEED = 560;            // zipline slide speed
+  const SPAWN_PROTECT = 3;
+  const PAD_LAUNCH = 1050;
+  const ZIP_SPEED = 350;
   const SPIKE_DMG = 25;             // spike / hot funnel damage
 
   const IS_TOUCH = location.search.indexOf('touch') !== -1 ||
@@ -82,15 +82,14 @@
   // ---------- Player profile / settings (saved in localStorage) ----------
   // Name and character live in guli.name and guli.character (validated on load).
   const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-  const Settings = { reducedMotion: !!motionQuery.matches, name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
+  const Settings = { reducedMotion: !!motionQuery.matches, name: '', character: DEFAULT_CHAR, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
   try {
     const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
-    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes; Settings.difficulty = prof.difficulty;
+    Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes; Settings.difficulty = prof.difficulty;
     if (typeof prof.reducedMotion === 'boolean') Settings.reducedMotion = prof.reducedMotion;
   } catch (err) { /* ignore */ }
   if (!BOT_LEVELS[Settings.difficulty]) Settings.difficulty = 'normal';
   Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
-  Settings.bots = Math.max(2, Math.min(4, Math.round(Number(Settings.bots) || 3)));
   Settings.matchMinutes = MATCH_MINUTES.indexOf(Number(Settings.matchMinutes)) !== -1 ? Number(Settings.matchMinutes) : MATCH_MINUTES_DEFAULT;
   Settings.muted = !!Settings.muted;
   const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -105,7 +104,7 @@
     try {
       localStorage.setItem('guli.name', Settings.name);
       localStorage.setItem('guli.character', Settings.character);
-      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, reducedMotion: Settings.reducedMotion, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
+      localStorage.setItem('gulimar_profile', JSON.stringify({ muted: Settings.muted, sens: Settings.sens, reducedMotion: Settings.reducedMotion, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
     } catch (err) { /* ignore */ }
   }
   saveProfile();
@@ -144,9 +143,9 @@
 
   // ---------- HUD layout (top bar + corner buttons) ----------
   // Top bar: [life + fuel] [timer] [gun card + bomb/gas chip]. Corners: small zoom (left) and settings (right).
-  const ZOOMUI = { x: 14, y: 14, w: 84, h: 38 };
-  const SETUI = { x: VIEW_W - 16 - 44, y: 14, w: 44, h: 40 };
-  const MUTEUI = { x: SETUI.x - 8 - 44, y: 14, w: 44, h: 40 };
+  const ZOOMUI = { x: 14, y: 14, w: 112, h: 56 };
+  const SETUI = { x: VIEW_W - 16 - 64, y: 14, w: 64, h: 56 };
+  const MUTEUI = { x: SETUI.x - 10 - 64, y: 14, w: 64, h: 56 };
   const HUD_CARDS = {
     fuel: { x: 326, y: 14, w: 208, h: 60 },
     time: { x: 542, y: 14, w: 116, h: 60 },
@@ -154,6 +153,22 @@
   };
   const GUN_HIT = { x: HUD_CARDS.ammo.x + 5, y: HUD_CARDS.ammo.y + 5, w: 188, h: 50 };
   const NADE_HIT = { x: HUD_CARDS.ammo.x + 198, y: HUD_CARDS.ammo.y + 5, w: 84, h: 50 };
+  const HUD_SCALE = 1.35;
+  function resizeViewport() {
+    const aspect = innerWidth / Math.max(1, innerHeight);
+    VIEW_W = aspect >= 1 ? Math.round(Math.max(1280, 720 * aspect)) : 1280;
+    VIEW_H = aspect >= 1 ? Math.round(Math.max(720, 1280 / aspect)) : 720;
+    canvas.width = VIEW_W; canvas.height = VIEW_H;
+    const shift = (VIEW_W - 1280) / 2;
+    HUD_CARDS.fuel.x = 326 + shift; HUD_CARDS.time.x = 542 + shift; HUD_CARDS.ammo.x = 666 + shift;
+    GUN_HIT.x = HUD_CARDS.ammo.x + 5; NADE_HIT.x = HUD_CARDS.ammo.x + 198;
+    SETUI.x = VIEW_W - 16 - SETUI.w; MUTEUI.x = SETUI.x - 10 - MUTEUI.w;
+  }
+  resizeViewport();
+  window.addEventListener('resize', resizeViewport);
+  function cardPoint(sx, sy) {
+    return { x: (sx - VIEW_W / 2) / HUD_SCALE + VIEW_W / 2, y: sy / HUD_SCALE };
+  }
   // Zoom level -> render scale. 1x = most zoom in (closest), 7x = most zoom out (widest).
   const ZOOM_SCALES = { 1: 2.0, 2: 1.45, 4: 1.0, 7: 0.62 };
   function zoomScaleForLevel(level) { return ZOOM_SCALES[level] || 1; }
@@ -363,6 +378,7 @@
     if (e.code === 'Escape' && !e.repeat && modal && !modal.classList.contains('hidden')) {
       e.preventDefault(); modal.querySelector('#modal-close').click(); return;
     }
+    if (!state && e.code === 'Escape' && !e.repeat && backFromOverlay()) { e.preventDefault(); return; }
     if (state && !state.over && !hintOpen && !(modal && !modal.classList.contains('hidden')) && e.code === 'Escape' && !e.repeat) {
       e.preventDefault();
       if (paused) forceResume(); else setPaused(true);
@@ -373,7 +389,8 @@
     if (!e.repeat && state && !state.over) {
       const p = state.player;
       if (!p.dead) {
-        if (e.code === 'KeyQ') toggleWeapon(p);
+        if (e.code === 'KeyX') requestNearbyPickup();
+        else if (e.code === 'KeyQ') toggleWeapon(p);
         else if (e.code === 'Digit1') switchWeapon(p, 0);
         else if (e.code === 'Digit2') switchWeapon(p, 1);
         else if (e.code === 'KeyR') startReload(p);
@@ -426,6 +443,8 @@
     const el = document.getElementById('pause-screen');
     if (el) el.classList.toggle('hidden', !paused);
     if (paused) {
+      const prompt = document.getElementById('pickup-prompt');
+      if (prompt) prompt.classList.add('hidden');
       const resume = document.getElementById('resume-btn');
       if (resume) resume.focus();
       Sound.setJet(false);
@@ -463,6 +482,9 @@
     if (markSeen) { try { localStorage.setItem(HINT_KEY, '1'); } catch (err) { /* ignore */ } }
   }
   function hideMatchOverlays() {
+    const prompt = document.getElementById('pickup-prompt');
+    if (prompt) prompt.classList.add('hidden');
+    requestedPickup = null;
     hideFirstHint(false);
     forceResume();
     updateRotateHint();
@@ -521,6 +543,13 @@
     mouse.sx = (e.clientX - rect.left) * (VIEW_W / rect.width);
     mouse.sy = (e.clientY - rect.top) * (VIEW_H / rect.height);
   }
+  canvas.addEventListener('pointerdown', (e) => {
+    const r = canvas.getBoundingClientRect();
+    if (toggleGadgetAt((e.clientX - r.left) * VIEW_W / r.width, (e.clientY - r.top) * VIEW_H / r.height)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
   function zoomHit(sx, sy) {
     return sx >= ZOOMUI.x && sx <= ZOOMUI.x + ZOOMUI.w && sy >= ZOOMUI.y && sy <= ZOOMUI.y + ZOOMUI.h;
   }
@@ -531,9 +560,11 @@
     return sx >= MUTEUI.x && sx <= MUTEUI.x + MUTEUI.w && sy >= MUTEUI.y && sy <= MUTEUI.y + MUTEUI.h;
   }
   function gunHit(sx, sy) {
+    const pt = cardPoint(sx, sy); sx = pt.x; sy = pt.y;
     return sx >= GUN_HIT.x && sx <= GUN_HIT.x + GUN_HIT.w && sy >= GUN_HIT.y && sy <= GUN_HIT.y + GUN_HIT.h;
   }
   function nadeHit(sx, sy) {
+    const pt = cardPoint(sx, sy); sx = pt.x; sy = pt.y;
     return sx >= NADE_HIT.x && sx <= NADE_HIT.x + NADE_HIT.w && sy >= NADE_HIT.y && sy <= NADE_HIT.y + NADE_HIT.h;
   }
   function overHud(sx, sy) {
@@ -541,6 +572,14 @@
   }
   function hudClick(sx, sy) {
     if (!state || state.over) return false;
+    const pt = cardPoint(sx, sy), tc = HUD_CARDS.time;
+    if (pt.x >= tc.x && pt.x <= tc.x + tc.w && pt.y >= tc.y && pt.y <= tc.y + tc.h) {
+      const rows = state.fighters.slice().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths)
+        .map(f => `<div class="rank-row"><span class="rname">${escapeHtml(f.name)}</span>
+          <span class="rstat">কিল ${bnDigits(f.kills)} · মৃত্যু ${bnDigits(f.deaths)} · পার্থক্য ${bnDigits(f.kills - f.deaths)}</span></div>`).join('');
+      openModal('ম্যাচের স্কোর', `<div class="ranks">${rows}</div>`);
+      return true;
+    }
     if (zoomHit(sx, sy)) {
       Sound.init();
       cycleZoom(1, true);
@@ -627,7 +666,7 @@
     if (!btn) return;
     const p = state && state.player;
     const type = p && p.nadeType === 'paad' ? 'paad' : 'bomaa';
-    btn.textContent = GRENADES[type] ? GRENADES[type].name : 'বোমা';
+    btn.setAttribute('aria-label', GRENADES[type] ? GRENADES[type].name : 'বোমা');
     btn.classList.toggle('gas', type === 'paad');
   }
   function onTouchBtn(k, down) {
@@ -848,6 +887,11 @@
 
   function newMatch(m) {
     map = m;
+    for (const pd of m.pads || []) pd.direction = 0;
+    for (const z of m.zips || []) {
+      if (z.reversed) reverseZip(z);
+      z.switchX = z.x1; z.switchY = z.y1 - 24;
+    }
     WORLD = { w: m.w, h: m.h };
     NAV = buildNav(m);
     // Put moving platforms back at their start position.
@@ -865,7 +909,7 @@
     for (let i = botNames.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = botNames[i]; botNames[i] = botNames[j]; botNames[j] = tmp; }
     const botSpawns = [2, 4, 7, 8];
     const bots = [];
-    for (let i = 0; i < Settings.bots; i++) {
+    for (let i = 0; i < 1; i++) {
       const bdef = botChars[i % botChars.length];
       let bname = cleanName(botNames[i % botNames.length]) || randomName();
       if (bname === pname) bname = randomName();
@@ -902,6 +946,77 @@
     const z0 = state.zoom, visW = VIEW_W / z0, visH = VIEW_H / z0;
     cam.x = clamp(player.x - visW / 2, 0, Math.max(0, WORLD.w - visW));
     cam.y = clamp(player.y - visH / 2 + 40, 0, Math.max(0, WORLD.h - visH));
+  }
+
+  function reverseZip(z) {
+    [z.x1, z.x2] = [z.x2, z.x1];
+    [z.y1, z.y2] = [z.y2, z.y1];
+    z.dx = -z.dx; z.dy = -z.dy; z.ux = -z.ux; z.uy = -z.uy;
+    z.reversed = !z.reversed;
+  }
+
+  function toggleGadgetAt(sx, sy) {
+    if (!state || state.over || paused || rotatePaused || state.player.dead) return false;
+    const z = (map.zips || []).find(z => {
+      const x = (z.switchX - state.camera.x) * state.zoom;
+      const y = (z.switchY - state.camera.y) * state.zoom;
+      return Math.hypot(sx - x, sy - y) < 23 * state.zoom &&
+        Math.hypot(state.player.x - z.switchX, state.player.y - z.switchY) < 150 &&
+        !state.fighters.some(f => f.zip && f.zip.z === z);
+    });
+    if (!z) {
+      const pad = (map.pads || []).find(pd => {
+        const x = pd.x + pd.r + 15, y = pd.y - 20;
+        return Math.hypot(sx - (x - state.camera.x) * state.zoom, sy - (y - state.camera.y) * state.zoom) < 20 * state.zoom &&
+          Math.hypot(state.player.x - x, state.player.y - y) < 150;
+      });
+      if (!pad) return false;
+      pad.direction = pad.direction === -1 ? 1 : -1;
+      uiSound();
+      return true;
+    }
+    reverseZip(z);
+    NAV = buildNav(map);
+    uiSound();
+    return true;
+  }
+
+  function drawGadgetSwitches() {
+    for (const z of map.zips || []) {
+      if (z.switchX == null) continue;
+      const x = z.switchX, y = z.switchY;
+      ctx.save();
+      ctx.fillStyle = '#ffc93c'; ctx.strokeStyle = '#0b2a24'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 14, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#0b2a24'; ctx.font = 'bold 18px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(z.reversed ? '↶' : '↷', x, y + 1);
+      ctx.restore();
+    }
+    for (const pd of map.pads || []) {
+      const x = pd.x + pd.r + 15, y = pd.y - 20;
+      ctx.save();
+      ctx.fillStyle = '#ffc93c'; ctx.strokeStyle = '#0b2a24'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#0b2a24'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(pd.direction === -1 ? '↖' : pd.direction === 1 ? '↗' : '↑', x, y + 1);
+      ctx.restore();
+    }
+  }
+
+  // Match population grows with elapsed time and the player's progress.
+  function updatePopulation() {
+    const level = 1 + Math.floor(state.player.kills / 5);
+    const target = Math.min(4, 1 + Math.floor(state.elapsed / 60) + level - 1);
+    while (state.fighters.length - 1 < target) {
+      const i = state.fighters.length - 1;
+      const def = CHARACTERS.filter(c => c.id !== state.player.charId)[i % Math.max(1, CHARACTERS.length - 1)] || CHARACTERS[0];
+      const sp = map.spawns[(i * 2 + 2) % map.spawns.length];
+      const bot = makeFighter(randomName(), def.colors.accent, false, sp);
+      bot.charId = def.id;
+      bot.spawnProtect = SPAWN_PROTECT;
+      resetLoadout(bot);
+      state.fighters.push(bot);
+    }
   }
 
   function addFeed(text, color) {
@@ -1207,13 +1322,12 @@
       }
     }
     if (move !== 0) {
-      f.vx += move * MOVE_ACCEL * dt;
-      if (Math.sign(f.vx) === move && Math.abs(f.vx) > MOVE_MAX && Math.abs(f.vx - move * MOVE_ACCEL * dt) <= MOVE_MAX) {
-        f.vx = move * MOVE_MAX;
-      }
+      const target = clamp(move, -1, 1) * MOVE_MAX;
+      const delta = clamp(target - f.vx, -MOVE_ACCEL * dt, MOVE_ACCEL * dt);
+      f.vx += delta;
     } else {
-      const drag = f.grounded ? 10 : 1.2;
-      f.vx -= f.vx * Math.min(1, drag * dt);
+      const drag = f.grounded ? 8 : 2;
+      f.vx *= Math.exp(-drag * dt);
     }
     if (Math.abs(f.vx) < 5 && move === 0) f.vx = 0;
 
@@ -1267,6 +1381,7 @@
       for (const pd of map.pads) {
         if (Math.abs(f.x - pd.x) < pd.r && f.y + f.h / 2 > pd.y - 26 && f.y + f.h / 2 < pd.y + 20 && f.vy >= -80) {
           f.vy = -PAD_LAUNCH;
+          if (pd.direction) f.vx = pd.direction * MOVE_MAX;
           f.grounded = false;
           if (f.isPlayer || distToPlayer(f) < 900) Sound.play('pad');
           state.effects.push({ type: 'puff', x: pd.x, y: pd.y - 6, vx: 0, vy: -90, t: 0, life: 0.3, r: 9 });
@@ -1344,7 +1459,7 @@
     const kLeft = keys['KeyA'] || keys['ArrowLeft'];
     const kRight = keys['KeyD'] || keys['ArrowRight'];
     let move = (kRight ? 1 : 0) - (kLeft ? 1 : 0);
-    if (IS_TOUCH && Math.abs(touch.moveX) > 0.24) move = touch.moveX > 0 ? 1 : -1;
+    if (IS_TOUCH && Math.abs(touch.moveX) > 0.24) move = touch.moveX;
     const jet = keys['KeyW'] || keys['Space'] || keys['ArrowUp'] || (IS_TOUCH && touch.jet);
 
     // Aim: right aim joystick (touch) > mouse (when recently moved) > gentle auto-aim on phones.
@@ -2288,7 +2403,38 @@
   // ---------- Pickups, kits, effects, camera ----------
   function nearPlayer(f) { return f.isPlayer || distToPlayer(f) < 700; }
 
+  const pickupPrompt = document.getElementById('pickup-prompt');
+  let requestedPickup = null;
+  function nearbyPickup() {
+    if (!state || state.over || state.player.dead) return null;
+    const p = state.player;
+    let best = null, distance = 90;
+    for (const item of state.pickups) {
+      const d = Math.hypot(item.x - p.x, item.y - p.y);
+      if (item.active && d < distance) { best = item; distance = d; }
+    }
+    return best;
+  }
+  function requestNearbyPickup() {
+    if (!paused && !rotatePaused && !hintOpen) requestedPickup = nearbyPickup();
+  }
+  if (pickupPrompt) pickupPrompt.addEventListener('click', requestNearbyPickup);
+  function showPickupPrompt(item) {
+    if (!pickupPrompt) return;
+    pickupPrompt.classList.toggle('hidden', !item);
+    if (!item) return;
+    const r = canvas.getBoundingClientRect();
+    const x = r.left + (VIEW_W / 2 + (HUD_CARDS.time.x + HUD_CARDS.time.w / 2 - VIEW_W / 2) * HUD_SCALE) * r.width / VIEW_W;
+    const y = r.top + (HUD_CARDS.time.y + HUD_CARDS.time.h) * HUD_SCALE * r.height / VIEW_H + 18;
+    pickupPrompt.style.left = clamp(x, 48, innerWidth - 48) + 'px';
+    pickupPrompt.style.top = clamp(y, 12, innerHeight - 36) + 'px';
+  }
+
   function updatePickups(dt) {
+    const nearby = nearbyPickup();
+    showPickupPrompt(nearby);
+    const requested = requestedPickup;
+    requestedPickup = null;
     for (const pk of state.pickups) {
       if (!pk.active) {
         pk.timer -= dt;
@@ -2300,14 +2446,15 @@
       }
       for (const p of state.fighters) {
         if (p.dead) continue;
-        if (Math.abs(p.x - pk.x) >= (p.w + pk.w) / 2 || Math.abs(p.y - pk.y) >= (p.h + pk.h) / 2) continue;
+        if (p.isPlayer && (pk !== requested || pk !== nearby)) continue;
+        if (!p.isPlayer && (Math.abs(p.x - pk.x) >= (p.w + pk.w) / 2 || Math.abs(p.y - pk.y) >= (p.h + pk.h) / 2)) continue;
         const w = WEAPONS[pk.weapon];
         if (!w) continue;
         p.slots[1] = { key: pk.weapon, mag: w.mag, reserve: w.reserve };
         p.idx = 1;
         p.reloadT = 0;
         p.cooldown = 0;
-        if (p.isPlayer) retargetZoom(p, false);
+        if (p.isPlayer) state.zoomPrefs[zoomKeyFor(p)] = state.zoomTarget;
         pk.active = false;
         pk.timer = PICKUP_RESPAWN;
         state.effects.push({ type: 'flash', x: pk.x, y: pk.y, color: w.color, t: 0, life: 0.2 });
@@ -2438,6 +2585,7 @@
     if (state.goT > 0) state.goT -= dt;
 
     state.elapsed += dt;
+    updatePopulation();
     state.time -= dt;
     if (state.time <= 0) {
       state.time = 0;
@@ -2468,7 +2616,12 @@
   function drawBackground(cx, cy) {
     const z = clamp((state && state.zoom) || 1, 0.4, 2.6);
     if (window.GULI_MAPART && window.GULI_MAPART.background) {
+      // Map artwork uses a 1280×720 design surface. Cover the entire resized
+      // canvas each frame so previous frames cannot show through at the edges.
+      ctx.save();
+      ctx.scale(VIEW_W / 1280, VIEW_H / 720);
       window.GULI_MAPART.background(ctx, map, cx, cy, VIEW_W / z, VIEW_H / z, state ? state.elapsed : 0);
+      ctx.restore();
       return;
     }
     const stops = (map.bg && map.bg.stops) || ['#1d355f', '#4f7aa6', '#a8c9e0'];
@@ -3890,17 +4043,17 @@
     const cur = state.zoomTarget != null ? state.zoomTarget : (levels[0] || 1);
     panel(x, y, w, h, 12);
     // small magnifier icon
-    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.arc(x + 18, y + 16, 6, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(x + 22.5, y + 20.5); ctx.lineTo(x + 27, y + 25); ctx.stroke();
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3.2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x + 26, y + 24, 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 33, y + 31); ctx.lineTo(x + 41, y + 39); ctx.stroke();
     ctx.lineCap = 'butt';
-    label(cur + 'x', x + 56, y + h / 2 + 1, '800 18px ' + FONT_DISP, PAL.green, PAL.ink, 0, 'center');
+    label(cur + 'x', x + 75, y + h / 2 + 1, '800 23px ' + FONT_DISP, PAL.green, PAL.ink, 0, 'center');
   }
 
   // Top-right settings button (gear + label).
   function drawSettingsUI() {
     panel(SETUI.x, SETUI.y, SETUI.w, SETUI.h, 12);
-    gearGlyph(SETUI.x + SETUI.w / 2, SETUI.y + SETUI.h / 2 + 1, 11, PAL.ink);
+    gearGlyph(SETUI.x + SETUI.w / 2, SETUI.y + SETUI.h / 2 + 1, 16, PAL.ink);
   }
 
   // Small speaker icon for the sound/mute button.
@@ -3928,7 +4081,7 @@
   // Sound on/off button next to settings (works on touch and desktop).
   function drawSoundUI() {
     panel(MUTEUI.x, MUTEUI.y, MUTEUI.w, MUTEUI.h, 12);
-    speakerGlyph(MUTEUI.x + 19, MUTEUI.y + MUTEUI.h / 2 + 1, 8, Settings.muted ? '#8b9a95' : PAL.ink, Settings.muted);
+    speakerGlyph(MUTEUI.x + MUTEUI.w / 2, MUTEUI.y + MUTEUI.h / 2 + 1, 12, Settings.muted ? '#8b9a95' : PAL.ink, Settings.muted);
   }
 
   function drawHUD() {
@@ -3936,6 +4089,10 @@
     ctx.textBaseline = 'middle';
 
     const pdef = charById(p.charId);
+    ctx.save();
+    ctx.translate(VIEW_W / 2, 0);
+    ctx.scale(HUD_SCALE, HUD_SCALE);
+    ctx.translate(-VIEW_W / 2, 0);
 
     // Small life + fuel + kills card, left of the timer
     const fc = HUD_CARDS.fuel;
@@ -4044,6 +4201,7 @@
     ctx.fillStyle = PAL.ink;
     ctx.fillText(ngd.name, nh.x + 60, nh.y + 17);
     label('×' + p.grenades, nh.x + 60, nh.y + 38, '800 17px ' + FONT_DISP, isGas ? '#1f5c0d' : PAL.redDk, PAL.cream, 3, 'center');
+    ctx.restore();
 
     // Corner buttons: zoom (left) and settings (right)
     drawZoomUI();
@@ -4096,6 +4254,10 @@
 
   // ---------- Render ----------
   function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#0b2a24';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     if (!state) {
       drawMenuBackdrop(Settings.reducedMotion ? 0 : menuT);
       return;
@@ -4126,6 +4288,7 @@
     }
 
     drawMapGadgets();
+    drawGadgetSwitches();
     drawSceneryFront();
 
     for (const pk of state.pickups) drawPickup(pk);
@@ -4442,7 +4605,12 @@
       uiSound();
     };
     m.querySelector('#modal-close').addEventListener('click', close);
-    m.onclick = (e) => { if (e.target === m) close(); };
+    let backdropPressed = false;
+    m.onpointerdown = (e) => { backdropPressed = e.target === m; };
+    m.onclick = (e) => {
+      if (e.target === m && backdropPressed) close();
+      backdropPressed = false;
+    };
     m.setAttribute('role', 'dialog'); m.setAttribute('aria-modal', 'true');
     m.setAttribute('aria-label', title);
     m.querySelector('#modal-close').focus();
@@ -4453,7 +4621,8 @@
     openModal('কীভাবে খেলবে', `
       <div class="controls">
         <div><b>A / D</b> বা বাঁয়ের জয়স্টিক — ডানে-বাঁয়ে চলো</div>
-        <div><b>W / Space</b> বা জয়স্টিক উপরে / জেট বাটন — জেটপ্যাক উড়ো</div>
+        <div><b>W / Space</b> বা জয়স্টিক উপরে — জেটপ্যাক উড়ো</div>
+        <div><b>X</b> বা কাছে গেলে তুলতে নাও বাটন — জিনিস তুলে নাও</div>
         <div><b>মাউস + ক্লিক</b> বা ডানের জয়স্টিক — নিশানা ও গুলি</div>
         <div><b>Q / 1 2</b> বা হাতিয়ারের কার্ডে ট্যাপ — হাতিয়ার বদল</div>
         <div><b>R</b> — রিলোড</div>
@@ -4484,8 +4653,15 @@
       <div class="setrow"><span>কম অ্যানিমেশন</span>
         <button class="chip ${Settings.reducedMotion ? 'on' : ''}" id="set-motion" aria-pressed="${Settings.reducedMotion}">${Settings.reducedMotion ? 'চালু' : 'বন্ধ'}</button>
       </div>
+      <button class="btn alt control-layout-btn" id="set-controls" type="button">কন্ট্রোল প্যানেল সাজাও</button>
       ${inMatch ? '<button class="btn alt" id="set-leave" style="margin-top:14px;width:100%;font-size:22px">গেম থেকে বের হও</button>' : ''}`, (m) => {
       const sb = m.querySelector('#set-sound');
+      m.querySelector('#set-controls').addEventListener('click', () => {
+        if (window.GuliControlLayout) {
+          m.className = 'modal hidden';
+          window.GuliControlLayout.open(() => { m.className = 'modal'; });
+        }
+      });
       sb.addEventListener('click', () => {
         Settings.muted = !Settings.muted;
         Sound.muted = Settings.muted;
@@ -4493,6 +4669,7 @@
         sb.textContent = Settings.muted ? 'বন্ধ' : 'চালু';
         sb.classList.toggle('on', !Settings.muted);
         saveProfile();
+        syncSoundBtn();
         uiSound();
       });
       const motion = m.querySelector('#set-motion');
@@ -4552,6 +4729,7 @@
 
   // ---------- Player chip on the main menu (portrait + saved name) ----------
   let chipEl = null;
+  let homeCharId = DEFAULT_CHAR, homeMsgTimer = 0;
   function showChip(on) {
     if (on) {
       if (!chipEl) {
@@ -4568,7 +4746,8 @@
       nm.id = 'chip-name';
       nm.textContent = Settings.name;
       chipEl.appendChild(nm);
-      if (!chipEl.parentNode) document.body.appendChild(chipEl);
+      const host = document.querySelector('.menu .hero') || document.body;
+      if (chipEl.parentNode !== host) host.appendChild(chipEl);
       chipEl.style.display = '';
     } else if (chipEl) {
       chipEl.style.display = 'none';
@@ -4576,75 +4755,145 @@
   }
 
   function menuRulesText() {
-    return bnDigits(Settings.matchMinutes) + ' মিনিটের ম্যাচ · বট: ' + (BOT_DIFF_BN[Settings.difficulty] || BOT_DIFF_BN.normal) + ' · সবচেয়ে বেশি কিল যে করবে, সে-ই জিতবে।';
+    return bnDigits(Settings.matchMinutes) + ' মিনিট · বটের সংখ্যা সময় ও লেভেলের সঙ্গে বাড়বে';
   }
 
-  function showMenu() {
-    state = null;
-    syncPauseButton();
-    hideMatchOverlays();
-    selectOpen = false;
-    cancelAnimationFrame(PV.raf);
-    clearTimeout(selCloseTimer);
+  const BRAND_SVG = `<svg class="brand-mark" viewBox="0 0 500 170" role="img" aria-label="দুর্জয়সহ গুলিমার লোগো">
+    <defs><linearGradient id="brand-gold" x2="0" y2="1"><stop stop-color="#fff3b0"/><stop offset=".5" stop-color="#ffc93c"/><stop offset="1" stop-color="#f28b25"/></linearGradient></defs>
+    <path d="M112 91 Q300 120 484 86 L465 119 Q296 142 113 117Z" fill="#b3162a" stroke="#0b2a24" stroke-width="6"/>
+    <circle cx="80" cy="80" r="73" fill="#006a4e" stroke="#0b2a24" stroke-width="7"/>
+    <circle cx="80" cy="80" r="65" fill="#ffc93c" stroke="#fff4dc" stroke-width="3"/>
+    <image href="assets/durjoy-portrait.png" x="14" y="10" width="132" height="142" preserveAspectRatio="xMidYMid meet"/>
+    <g class="brand-word" text-anchor="middle" font-size="82" font-weight="700" stroke-linejoin="round" paint-order="stroke fill">
+      <text x="302" y="100" stroke="#0b2a24" stroke-width="15" fill="#0b2a24">গুলিমার</text>
+      <text x="302" y="93" stroke="#0b2a24" stroke-width="11" fill="#0b2a24">গুলিমার</text>
+      <text x="302" y="90" stroke="#fff4dc" stroke-width="5" fill="url(#brand-gold)">গুলিমার</text>
+    </g>
+    <path d="M212 126 L407 126 L418 151 L201 151Z" fill="#006a4e" stroke="#0b2a24" stroke-width="4"/>
+    <text x="310" y="145" text-anchor="middle" class="brand-word" font-size="18" font-weight="700" fill="#fff4dc">গুলির লড়াই</text>
+  </svg>`;
+
+  // ---------- Main menu: home -> mode -> map/time/difficulty ----------
+  const svgSpeaker = (muted) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.6l4.6 3.8V5.7L7.6 9.5H4z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>${muted ? '<path d="M15.8 9.4l4.8 5.2m0-5.2l-4.8 5.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>' : '<path d="M15.4 9a4.4 4.4 0 0 1 0 6M18 6.6a8 8 0 0 1 0 10.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>'}</svg>`;
+  const MODES = [
+    { id: 'lan', name: 'এলাকার মারামারি', sub: 'একই ওয়াইফাইতে পাড়ার বন্ধুদের সঙ্গে লড়াই', soon: 'শীঘ্রই · LAN', ready: false,
+      icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 27a34 34 0 0 1 48 0" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><path d="M17 37a22 22 0 0 1 30 0" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><circle cx="32" cy="48" r="6" fill="currentColor"/></svg>' },
+    { id: 'bots', name: 'হেলমেট বাহিনী', sub: 'বটদের সঙ্গে একা লড়াই', soon: '', ready: true,
+      icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M11 44a21 21 0 0 1 42 0v6H11z" fill="currentColor" stroke="#0b2a24" stroke-width="4" stroke-linejoin="round"/><rect x="19" y="36" width="26" height="11" rx="5" fill="#0b2a24"/><rect x="23" y="39" width="8" height="4" rx="2" fill="#ffc93c"/></svg>' },
+    { id: 'online', name: 'পতাকা তুলে ধরো', sub: 'অনলাইনে সবাই মিলে — টিম বা সোলো', soon: 'শীঘ্রই · অনলাইন', ready: false,
+      icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="17" y="9" width="6" height="46" rx="3" fill="currentColor" stroke="#0b2a24" stroke-width="2.5"/><path d="M25 13h27l-6 10 6 10H25z" fill="#f42a41" stroke="#0b2a24" stroke-width="3.5" stroke-linejoin="round"/></svg>' },
+  ];
+  let pendingMode = 'bots';
+  function modeById(id) { return MODES.find((m) => m.id === id) || MODES[1]; }
+
+  function setMuted(m) {
+    Settings.muted = !!m;
     Sound.muted = Settings.muted;
+    if (Sound.muted) Sound.setJet(false);
+    saveProfile();
+  }
+  function syncSoundBtn() {
+    const b = document.getElementById('sound-btn');
+    if (!b) return;
+    const label = Settings.muted ? 'শব্দ চালু করো' : 'শব্দ বন্ধ করো';
+    b.innerHTML = svgSpeaker(Settings.muted);
+    b.title = label; b.setAttribute('aria-label', label);
+    b.setAttribute('aria-pressed', String(Settings.muted));
+  }
+  function syncAvatar() {
+    const def = charById(homeCharId);
+    const host = document.getElementById('ac-port');
+    if (host) { host.textContent = ''; host.appendChild(portraitCanvas(def, 64)); }
+    const nm = document.getElementById('ac-charname');
+    if (nm) nm.textContent = def.nameBn;
+  }
+  function stepAvatarChar(dir) {
+    if (CHARACTERS.length < 2) return;
+    const i = CHARACTERS.indexOf(charById(homeCharId));
+    homeCharId = CHARACTERS[(i + dir + CHARACTERS.length) % CHARACTERS.length].id;
+    syncAvatar();
+  }
+  function saveAvatar() {
+    const inp = document.getElementById('ac-name');
+    const name = cleanName(inp ? inp.value : '') || randomName();
+    Settings.name = name;
+    Settings.character = charById(homeCharId).id;
+    saveProfile();
+    if (inp) { inp.value = name; inp.blur(); }
+    const btn = document.getElementById('ac-save');
+    if (btn) {
+      btn.textContent = 'সেভ হয়েছে ✓';
+      btn.classList.add('saved');
+      clearTimeout(homeMsgTimer);
+      homeMsgTimer = setTimeout(() => {
+        const b = document.getElementById('ac-save');
+        if (b) { b.textContent = 'সেভ করো'; b.classList.remove('saved'); }
+      }, 1700);
+    }
+  }
+
+  function openModes() {
+    cancelAnimationFrame(PV.raf);
+    const cards = MODES.map((m) => `
+      <button class="mode-card${m.ready ? ' ready' : ' soon'}" type="button" data-mode="${m.id}"${m.ready ? '' : ' disabled aria-disabled="true"'}>
+        ${m.soon ? `<span class="mode-tag">${m.soon}</span>` : ''}
+        <span class="mode-art">${m.icon}</span>
+        <span class="mode-name">${m.name}</span>
+        <span class="mode-sub">${m.sub}</span>
+        ${m.ready ? '<span class="mode-go">খেলো →</span>' : ''}
+      </button>`).join('');
+    overlayBody.innerHTML = `
+      <div class="modes" id="mode-screen">
+        <button class="back-btn" id="mode-back" type="button">‹ মেনু</button>
+        <div class="modes-title">গেম মোড বেছে নাও</div>
+        <div class="mode-grid">${cards}</div>
+      </div>`;
+    overlay.classList.remove('hidden');
+    document.getElementById('mode-back').addEventListener('click', () => { uiSound(); showMenu(); });
+    document.querySelectorAll('#mode-screen .mode-card').forEach((c) => {
+      c.addEventListener('click', () => {
+        const m = modeById(c.dataset.mode);
+        if (!m.ready) return;
+        uiSound();
+        pendingMode = m.id;
+        openSetup();
+      });
+    });
+  }
+
+  function openSetup() {
+    const mode = modeById(pendingMode);
     const timeOpts = MATCH_MINUTES.map((n) => `<option value="${n}"${n === Settings.matchMinutes ? ' selected' : ''}>${bnDigits(n)} মিনিট</option>`).join('');
     const cards = MAPS.map((m) => `
-      <button class="map-card ${m.id === selectedMap.id ? 'sel' : ''}" data-map="${m.id}">
+      <button class="map-card ${m.id === selectedMap.id ? 'sel' : ''}" data-map="${m.id}" type="button">
         <canvas class="mthumb" width="320" height="180" data-thumb="${m.id}"></canvas>
         <span class="mname">${escapeHtml(m.name)}</span>
         <span class="msub">${escapeHtml(m.sub)}</span>
         ${bestFor(m.id) ? `<span class="mbest">সেরা: ${bnDigits(bestFor(m.id).kills)} কিল</span>` : ''}
       </button>`).join('');
-    const totals = window.GuliProgress.summarize(matchHistory);
-    const badges = window.GuliProgress.achievements(matchHistory, savedBadges).filter(a => a.unlocked);
-    const botChips = [2, 3, 4].map((n) => `
-      <button class="chip ${n === Settings.bots ? 'on' : ''}" data-bots="${n}">${n}</button>`).join('');
     const diffChips = ['easy', 'normal', 'hard'].map((d) => `
-      <button class="chip ${d === Settings.difficulty ? 'on' : ''}" data-diff="${d}">${BOT_DIFF_BN[d]}</button>`).join('');
+      <button class="chip ${d === Settings.difficulty ? 'on' : ''}" data-diff="${d}" type="button" aria-pressed="${d === Settings.difficulty}">${BOT_DIFF_BN[d]}</button>`).join('');
     overlayBody.innerHTML = `
-      <div class="menu">
-        <div class="hero">
-          <div class="logo-wrap">
-            <div class="title-bn">গুলিমার</div>
-            <div class="subtitle">গুলির লড়াই</div>
-          </div>
-          <div class="mascot" aria-hidden="true">${MASCOT_SVG}</div>
+      <div class="setup-screen" id="setup-screen">
+        <button class="back-btn" id="setup-back" type="button">‹ মোড</button>
+        <div class="setup-head">
+          <div class="setup-title">${mode.name}</div>
+          <div class="setup-sub">ম্যাপ, সময় আর কঠিনতা বেছে নাও</div>
         </div>
-        <div class="maps" id="map-pick">${cards}</div>
-        <div class="setup">
-          <div class="field">
-            <span class="flabel">বট</span>
-            <div class="chips" id="bot-pick">${botChips}</div>
-          </div>
-          <div class="field">
-            <span class="flabel">বটের কঠিনতা</span>
-            <div class="chips" id="diff-pick">${diffChips}</div>
-          </div>
-          <div class="field">
-            <span class="flabel">মোড</span>
-            <div class="chips" id="mode-pick">
-              <button class="chip on" data-mode="solo">সোলো</button>
-              <button class="chip" data-mode="lan" disabled title="LAN শীঘ্রই আসছে">LAN <small>শীঘ্রই</small></button>
-            </div>
-          </div>
-          <div class="field field-time">
+        <div class="setup-maps" id="map-pick">${cards}</div>
+        <div class="setup-controls">
+          <div class="setup-box">
             <label class="flabel" for="time-pick">ম্যাচের সময়</label>
             <select id="time-pick" class="tsel" aria-label="ম্যাচের সময়">${timeOpts}</select>
           </div>
-        </div>
-        ${totals.played ? `<p class="result-summary">শেষ ${bnDigits(totals.played)} ম্যাচে জয় ${bnDigits(totals.wins)} · সেরা ${bnDigits(totals.best)}</p>` : ''}
-        ${badges.length ? `<div class="achievement-list" aria-label="অর্জন">${badges.map(a => `<span>★ ${a.label}</span>`).join('')}</div>` : ''}
-        <p class="rules" id="menu-rules">${menuRulesText()}</p>
-        <div class="actions">
-          <button class="btn" id="start-btn">খেলা শুরু</button>
-          <button class="ibtn" id="help-btn" title="কীভাবে খেলবে" aria-label="কীভাবে খেলবে">?</button>
-          <button class="ibtn" id="settings-btn" title="সেটিংস" aria-label="সেটিংস">⚙</button>
-          <button class="ibtn" id="history-btn" title="ম্যাচের ইতিহাস" aria-label="ম্যাচের ইতিহাস">▤</button>
-          <button class="ibtn" id="credits-btn" title="ক্রেডিট" aria-label="ক্রেডিট">★</button>
+          <div class="setup-box">
+            <span class="flabel">বটের কঠিনতা</span>
+            <div class="chips" id="diff-pick">${diffChips}</div>
+          </div>
+          <button class="btn setup-go" id="go-btn" type="button">চলো!</button>
         </div>
       </div>`;
     overlay.classList.remove('hidden');
-
     document.querySelectorAll('#map-pick .mthumb').forEach((cv) => {
       const m = MAPS.find((x) => x.id === cv.dataset.thumb);
       if (m) drawMapThumb(cv, m);
@@ -4656,40 +4905,169 @@
         document.querySelectorAll('#map-pick .map-card').forEach((x) => x.classList.toggle('sel', x === c));
       });
     });
-    document.querySelectorAll('#bot-pick .chip').forEach((b) => {
-      b.addEventListener('click', () => {
-        uiSound();
-        Settings.bots = Number(b.dataset.bots);
-        saveProfile();
-        document.querySelectorAll('#bot-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
-      });
-    });
     document.querySelectorAll('#diff-pick .chip').forEach((b) => {
       b.addEventListener('click', () => {
         uiSound();
         const d = b.dataset.diff;
         Settings.difficulty = BOT_LEVELS[d] ? d : 'normal';
         saveProfile();
-        document.querySelectorAll('#diff-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
-        const mr = document.getElementById('menu-rules');
-        if (mr) mr.textContent = menuRulesText();
+        document.querySelectorAll('#diff-pick .chip').forEach((x) => {
+          const on = x === b;
+          x.classList.toggle('on', on);
+          x.setAttribute('aria-pressed', String(on));
+        });
       });
     });
-    const tp = document.getElementById('time-pick');
-    if (tp) tp.addEventListener('change', () => {
-      const n = Number(tp.value);
+    document.getElementById('time-pick').addEventListener('change', (e) => {
+      const n = Number(e.target.value);
       Settings.matchMinutes = MATCH_MINUTES.includes(n) ? n : MATCH_MINUTES_DEFAULT;
       saveProfile();
-      const mr = document.getElementById('menu-rules');
-      if (mr) mr.textContent = menuRulesText();
       uiSound();
     });
+    document.getElementById('setup-back').addEventListener('click', () => { uiSound(); openModes(); });
+    document.getElementById('go-btn').addEventListener('click', () => { startGame(); });
+  }
+
+  // ---------- Guided tour: shows the real game screen and points at each part ----------
+  const TOUR_STEPS = [
+    { img: 'assets/tour-hud.png', title: 'স্বাগতম!', hot: [],
+      text: 'সামনে বটের দল। সময় শেষ হওয়ার আগে সবচেয়ে বেশি কিল করলে তুমিই জিতবে। চলো, পুরো পর্দাটা একবার ঘুরে দেখি।' },
+    { img: 'assets/tour-hud.png', title: 'চলা আর উড়া', hot: [[0.6, 75.5, 12.8, 23.2]],
+      text: 'বাঁয়ের জয়স্টিক ডানে-বাঁয়ে সরালে তুমি চলবে। জয়স্টিকটা উপরে ঠেলে ধরলে জেটপ্যাক জ্বলে তুমি উপরে উঠবে। জ্বালানি শেষ হলে নামতে হবে।' },
+    { img: 'assets/tour-hud.png', title: 'নিশানা আর গুলি', hot: [[86.2, 75.5, 13.2, 23.2]],
+      text: 'ডানের জয়স্টিক দিয়ে নিশানা ঘোরাও, ছাড়লেই গুলি ছোড়ে। ফোনে গুলি নিজে থেকেই কাছের শত্রুকে নিশানা করে।' },
+    { img: 'assets/tour-hud.png', title: 'লাঠি আর বোমা', hot: [[12.4, 82.2, 5.8, 10], [81.4, 82.2, 5.8, 10]],
+      text: 'কাছের শত্রুকে <b>লাঠি</b> (জয়স্টিকের পাশের গোল বাটন), দূরের শত্রুকে <b>বোমা</b> (অন্য পাশের গোল বাটন)। উপরে ডান দিকের বোমা/পাদ চিপে ট্যাপ করলে বোমা বদলে পাদ হয়; ওই সবুজ গ্যাসে শত্রুর প্রাণ কমে।' },
+    { img: 'assets/tour-hud.png', title: 'হাতিয়ার বদলাও', hot: [[52, 2.2, 27.6, 10.5]],
+      text: 'উপরে ডান দিকের কার্ডে তোমার হাতিয়ার, গুলি আর দুটো স্লট থাকে। কার্ডে ট্যাপ করলে দুটো হাতিয়ারের মধ্যে বদল হবে। ম্যাপে বাক্স থেকে নতুন হাতিয়ার তুলে নিতে পারবে।' },
+    { img: 'assets/tour-hud.png', title: 'প্রাণ, জ্বালানি আর সময়', hot: [[20.4, 2.2, 33.6, 10.5]],
+      text: 'বাঁ দিকের কার্ডে তোমার প্রাণ আর জ্বালানি। মাঝখানে বাকি সময়। প্রাণ শূন্য হলে দেরিতে আবার জন্ম নেবে।' },
+    { img: 'assets/tour-hud.png', title: 'জুম, শব্দ আর সেটিংস', hot: [[0.8, 1.7, 9.2, 8.5], [87.4, 1.7, 11.8, 8.5]],
+      text: 'উপরে বাঁ কোণের বাটনে ট্যাপ করে জুম বদলাও: 1x সবচেয়ে কাছে, 7x সবচেয়ে দূর। উপরে ডানে শব্দ বন্ধের আর সেটিংস খোলার বাটন।' },
+    { img: 'assets/tour-map.png', title: 'ম্যাপে কী আছে',
+      hot: [[5, 50.8, 4.8, 8.2], [22.8, 50.8, 4.8, 8.2], [84.4, 34.4, 5.8, 7.8], [60.8, 83.4, 9.6, 7.2], [33, 40.4, 19, 7.6]],
+      text: 'সবুজ বাক্স থেকে নতুন হাতিয়ার, সাদা <b>ডাক্তারবাক্স</b> থেকে প্রাণ, কমলা <b>জ্বালানি</b> ক্যান থেকে জ্বালানি। গোলাপি <b>প্যাডে</b> উঠলে সোজা উপরে ছুটবে, সোনালি দড়ি (<b>জিপলাইন</b>) ধরে নিচে নামাবে। কাঁটা, লাল চিমনি আর পানিতে হাত দিও না।' },
+    { img: 'assets/tour-hud.png', title: 'তৈরি?', hot: [],
+      text: 'এখন খেলা শুরু করো। আগে মোড বেছে নাও, তারপর ম্যাপ, সময় আর কঠিনতা ঠিক করে <b>চলো!</b> চাপো।' },
+  ];
+  let tourStep = 0, tourOpen = false, tourReturnFocus = null;
+
+  function openTour(stepIndex) {
+    const el = document.getElementById('tour');
+    if (!el) return;
+    tourReturnFocus = document.activeElement;
+    tourOpen = true;
+    el.classList.remove('hidden');
+    renderTourStep(typeof stepIndex === 'number' ? stepIndex : 0);
+  }
+  function closeTour(silent) {
+    const el = document.getElementById('tour');
+    if (!el || el.classList.contains('hidden')) { tourOpen = false; return; }
+    el.classList.add('hidden');
+    tourOpen = false;
+    if (!silent && tourReturnFocus && tourReturnFocus.isConnected) tourReturnFocus.focus();
+  }
+  function renderTourStep(i) {
+    tourStep = Math.max(0, Math.min(TOUR_STEPS.length - 1, i));
+    const st = TOUR_STEPS[tourStep];
+    const img = document.getElementById('tour-img');
+    if (img && st.img && img.getAttribute('src') !== st.img) img.src = st.img;
+    const rects = st.hot || [];
+    const shot = document.getElementById('tour-shot');
+    if (shot) shot.classList.toggle('clear', !rects.length);
+    const hot = document.getElementById('tour-hot');
+    if (hot) hot.innerHTML = rects.map((h) => `<i style="left:${h[0]}%;top:${h[1]}%;width:${h[2]}%;height:${h[3]}%"></i>`).join('');
+    // One SVG dim layer with a hole cut out for every highlight (even-odd fill).
+    const dimPath = document.getElementById('tour-dim-path');
+    if (dimPath) {
+      let d = 'M0 0H100V100H0Z';
+      for (const h of rects) {
+        const x2 = h[0] + h[2], y2 = h[1] + h[3];
+        d += `M${h[0]} ${h[1]}H${x2}V${y2}H${h[0]}Z`;
+      }
+      dimPath.setAttribute('d', d);
+    }
+    document.getElementById('tour-count').textContent = 'ধাপ ' + bnDigits(tourStep + 1) + ' / ' + bnDigits(TOUR_STEPS.length);
+    document.getElementById('tour-title').textContent = st.title;
+    document.getElementById('tour-text').innerHTML = st.text;
+    document.getElementById('tour-dots').innerHTML = TOUR_STEPS.map((_, n) => `<i class="${n === tourStep ? 'on' : n < tourStep ? 'done' : ''}"></i>`).join('');
+    const last = tourStep === TOUR_STEPS.length - 1;
+    document.getElementById('tour-prev').disabled = tourStep === 0;
+    document.getElementById('tour-next').hidden = last;
+    document.getElementById('tour-play').hidden = !last;
+  }
+  function initTour() {
+    const el = document.getElementById('tour');
+    if (!el) return;
+    document.getElementById('tour-close').addEventListener('click', () => { uiSound(); closeTour(); });
+    document.getElementById('tour-prev').addEventListener('click', () => { if (tourStep > 0) { uiSound(); renderTourStep(tourStep - 1); } });
+    document.getElementById('tour-next').addEventListener('click', () => { if (tourStep < TOUR_STEPS.length - 1) { uiSound(); renderTourStep(tourStep + 1); } });
+    document.getElementById('tour-play').addEventListener('click', () => { uiSound(); closeTour(true); openModes(); });
+    el.addEventListener('pointerdown', (e) => { if (e.target === el) closeTour(); });
+    window.addEventListener('keydown', (e) => {
+      if (!tourOpen) return;
+      if (e.code === 'ArrowRight' && tourStep < TOUR_STEPS.length - 1) { e.preventDefault(); renderTourStep(tourStep + 1); }
+      else if (e.code === 'ArrowLeft' && tourStep > 0) { e.preventDefault(); renderTourStep(tourStep - 1); }
+    });
+  }
+  initTour();
+
+  // Escape / Android back: close the top-most menu screen first.
+  function backFromOverlay() {
+    if (tourOpen) { closeTour(); return true; }
+    if (document.getElementById('setup-screen')) { openModes(); return true; }
+    if (document.getElementById('mode-screen')) { showMenu(); return true; }
+    if (selectOpen) { goBack(); return true; }
+    return false;
+  }
+
+  function showMenu() {
+    state = null;
+    syncPauseButton();
+    hideMatchOverlays();
+    closeTour(true);
+    selectOpen = false;
+    cancelAnimationFrame(PV.raf);
+    clearTimeout(selCloseTimer);
+    Sound.muted = Settings.muted;
+    homeCharId = charById(Settings.character).id;
+    overlayBody.innerHTML = `
+      <div class="home" id="home-screen">
+        <div class="home-tools" role="group" aria-label="আরও">
+          <button class="ibtn" id="help-btn" type="button" title="লিখিত নিয়ম" aria-label="লিখিত নিয়ম">?</button>
+          <button class="ibtn" id="history-btn" type="button" title="ম্যাচের ইতিহাস" aria-label="ম্যাচের ইতিহাস">▤</button>
+          <button class="ibtn" id="credits-btn" type="button" title="এবাউট" aria-label="এবাউট">★</button>
+          <button class="ibtn" id="sound-btn" type="button"></button>
+        </div>
+        <div class="home-logo">${BRAND_SVG}</div>
+        <button class="btn home-start" id="start-btn" type="button">খেলা শুরু</button>
+        <button class="home-tour-btn" id="tour-btn" type="button"><span class="ht-ico" aria-hidden="true">▶</span>কীভাবে খেলে? গেমটা ঘুরে দেখো</button>
+        <div class="home-left">
+          <button class="avatar-card avatar-open" id="avatar-open" type="button" aria-label="অ্যাভাটার ও নাম বদলাও">
+            <span class="ac-port" id="ac-port"></span>
+            <span>অ্যাভাটার ও নাম</span>
+          </button>
+          <button class="settings-btn" id="settings-btn" type="button"><span aria-hidden="true">⚙</span> সেটিংস</button>
+        </div>
+      </div>`;
+    overlay.classList.remove('hidden');
+
+    document.getElementById('avatar-open').addEventListener('click', () => { uiSound(); openSelect(true); });
+    syncAvatar();
+    syncSoundBtn();
+
+    document.getElementById('start-btn').addEventListener('click', () => { uiSound(); openModes(); });
+    document.getElementById('tour-btn').addEventListener('click', () => { uiSound(); openTour(0); });
     document.getElementById('help-btn').addEventListener('click', () => { uiSound(); openHelp(); });
-    document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
     document.getElementById('history-btn').addEventListener('click', () => { uiSound(); openHistory(); });
     document.getElementById('credits-btn').addEventListener('click', () => { uiSound(); openCredits(); });
-    document.getElementById('start-btn').addEventListener('click', () => { uiSound(); openSelect(); });
-    showChip(true);
+    document.getElementById('sound-btn').addEventListener('click', () => {
+      setMuted(!Settings.muted);
+      if (!Settings.muted) uiSound();
+      syncSoundBtn();
+    });
+    document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
+    showChip(false);
   }
 
   // ---------- Name + Character select screen ----------
@@ -4703,7 +5081,9 @@
   };
   PV.f.rig = PV.rig;
 
-  function openSelect() {
+  let profileOnly = false;
+  function openSelect(editProfile = false) {
+    profileOnly = editProfile;
     if (selectOpen) return;
     selectOpen = true;
     state = null;
@@ -4743,7 +5123,7 @@
         <div class="sel-actions">
           <button class="btn alt" id="sel-back" type="button">ফিরে যাও</button>
           <button class="btn alt" id="rnd-char" type="button">এলোমেলো চরিত্র</button>
-          <button class="btn" id="sel-start" type="button">শুরু করো</button>
+          <button class="btn" id="sel-start" type="button">${profileOnly ? 'সেভ করো' : 'শুরু করো'}</button>
         </div>
       </div>`;
     overlay.classList.remove('hidden');
@@ -4863,7 +5243,7 @@
     Settings.character = selId;
     saveProfile();
     if (inp) inp.value = name;
-    closeSelect(() => startGame());
+    closeSelect(() => profileOnly ? showMenu() : startGame());
   }
 
   function closeSelect(cb) {
@@ -5050,7 +5430,7 @@
         <div class="ranks" id="ranks"></div>
         <div class="results-actions">
           <button class="btn" id="again-btn">আর একবার!</button>
-          <button class="btn alt" id="menu-btn">ম্যাপ বদলাও</button>
+          <button class="btn alt" id="menu-btn">মেনুতে যাও</button>
         </div>
       </div>`;
     overlay.classList.remove('hidden');
@@ -5098,6 +5478,7 @@
 
   function endMatch() {
     state.over = true;
+    if (pickupPrompt) pickupPrompt.classList.add('hidden');
     Sound.setJet(false);
     showResults();
   }
@@ -5111,7 +5492,7 @@
     dt = Math.max(0, Math.min(dt, 0.15));
     if (dt === 0) update(0);
     while (dt > 0) {
-      const step = Math.min(dt, 0.05);
+      const step = Math.min(dt, 1 / 60);
       update(step);
       dt -= step;
     }
@@ -5128,6 +5509,7 @@
     WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
     zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
     menuRulesText, openHelp, openCredits, showMenu, newMatch, setPaused, updateRotateHint, hideFirstHint,
+    openModes, openSetup, openTour, closeTour, backFromOverlay, saveAvatar, setMuted, TOUR_STEPS,
     damage, kill, explode, fire, throwGrenade, respawn,
     nav: () => NAV, nodeAtFighter, destNodeFor, pickLoot, navPathTo, findEdge, buildNav,
     tick: (dt) => { updatePreview(dt); drawPreviewFrame(); },
@@ -5136,6 +5518,14 @@
   };
 
   showMenu();
+  const splash = document.getElementById('brand-splash');
+  if (splash) {
+    splash.innerHTML = `<div class="splash-mark">${BRAND_SVG}</div><div class="splash-caption">গুলিমার স্টুডিও</div>`;
+    splash.classList.remove('hidden');
+    const dismiss = () => splash.classList.add('hidden');
+    splash.addEventListener('click', dismiss, { once: true });
+    setTimeout(dismiss, Settings.reducedMotion ? 350 : 1800);
+  }
   render();
   requestAnimationFrame(frame);
 })();
