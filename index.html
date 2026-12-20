@@ -1,30 +1,31 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="bn">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>গুলিমার — Guli Mar</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=24" />
 </head>
 <body>
   <canvas id="game"></canvas>
 
   <div id="touch">
-    <div class="tgroup tleft">
-      <button class="tbtn" data-k="left">◀</button>
-      <button class="tbtn" data-k="right">▶</button>
+    <div class="tjoy tleft" id="joy-move">
+      <div class="tbase"></div>
+      <div class="tknob" id="joy-move-knob"></div>
+      <span class="tlbl">চলা · উপরে জেট</span>
     </div>
-    <div class="tgroup tright">
-      <div class="tcol smalls">
-        <button class="tbtn small" data-k="switch">হাতিয়ার</button>
-        <button class="tbtn small" data-k="reload">রিলোড</button>
-        <button class="tbtn small" data-k="melee">লাঠি</button>
-        <button class="tbtn small" data-k="nade">বোমা</button>
-      </div>
-      <div class="tcol">
-        <button class="tbtn big" data-k="jet">জেট</button>
-        <button class="tbtn big fire" data-k="fire">গুলি</button>
-      </div>
+    <button class="tbtn tjet" id="btn-jet" data-k="jet" type="button">জেট</button>
+    <div class="tjoy tright" id="joy-aim">
+      <div class="tbase"></div>
+      <div class="tknob" id="joy-aim-knob"></div>
+      <span class="tlbl">নিশানা · গুলি</span>
+    </div>
+    <div class="tacts">
+      <button class="tbtn small" data-k="switch" type="button">অস্ত্র</button>
+      <button class="tbtn small" data-k="reload" type="button">রিলোড</button>
+      <button class="tbtn small" data-k="melee" type="button">লাঠি</button>
+      <button class="tbtn small" id="btn-nade" data-k="nade" type="button">বোমা</button>
     </div>
   </div>
 
@@ -32,9 +33,15 @@
     <div id="overlay-body"></div>
   </div>
 
-  <script src="js/weapons.js"></script>
-  <script src="js/maps.js"></script>
-  <script src="js/characters.js"></script>
-  <script src="js/game.js"></script>
+  <div id="loading" class="loading hidden">
+    <div class="load-spinner" aria-hidden="true"></div>
+    <div class="load-text">তৈরি হচ্ছে…</div>
+  </div>
+
+  <script src="js/weapons.js?v=24"></script>
+  <script src="js/maps.js?v=24"></script>
+  <script src="js/characters.js?v=24"></script>
+  <script src="js/mapart.js?v=24"></script>
+  <script src="js/game.js?v=24"></script>
 </body>
 </html>

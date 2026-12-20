@@ -9,19 +9,33 @@
   canvas.width = VIEW_W;
   canvas.height = VIEW_H;
 
-  const WORLD = { w: 2600, h: 1300 };
+  let WORLD = { w: 5973, h: 2631 };
+  // Cheap deterministic hash for decoration placement (no allocations).
+  function hash2(a, b) { const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return s - Math.floor(s); }
   const GRAVITY = 1900;
   const MOVE_ACCEL = 2800, MOVE_MAX = 330;
   const JET_ACCEL = 4200, JET_MAX_RISE = 420;
   const FUEL_MAX = 100, FUEL_BURN = 34, FUEL_REGEN = 22, FUEL_REGEN_DELAY = 0.35;
   const EW = 30, EH = 46;
   const MATCH_TIME = 300;
+  const MATCH_MINUTES = [3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  const MATCH_MINUTES_DEFAULT = 5;
   const RESPAWN_TIME = 2.5;
   const PICKUP_RESPAWN = 14;
   const KIT_RESPAWN = 20;
   const GRENADE_MAX = 2;
   const MELEE_CD = 0.55;
   const MELEE_RANGE = 86;
+
+  // Bot difficulty: bots react slower, aim worse, shoot less often and do less damage.
+  const BOT_REACT = 0.5;            // seconds a bot must see a target before it shoots
+  const BOT_AIM_ERR = 0.17;         // random aim error in radians (bigger = easier)
+  const BOT_SNIPE_ERR = 0.07;
+  const BOT_SHOT_MIN = 0.5, BOT_SHOT_MAX = 1.05; // pause between bot shots
+  const BOT_DMG = 0.7;              // bot bullets and bombs do 70% damage
+  const PAD_LAUNCH = 1450;          // jump pad upward speed
+  const ZIP_SPEED = 560;            // zipline slide speed
+  const SPIKE_DMG = 25;             // spike / hot funnel damage
 
   const IS_TOUCH = location.search.indexOf('touch') !== -1 ||
     (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
@@ -65,14 +79,17 @@
 
   // ---------- Player profile / settings (saved in localStorage) ----------
   // Name and character live in guli.name and guli.character (validated on load).
-  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1 };
+  const Settings = { name: '', character: DEFAULT_CHAR, bots: 3, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT };
   try {
     const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
-    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens;
+    Settings.bots = prof.bots; Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes;
   } catch (err) { /* ignore */ }
   Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
   Settings.bots = Math.max(2, Math.min(4, Math.round(Number(Settings.bots) || 3)));
+  Settings.matchMinutes = MATCH_MINUTES.indexOf(Number(Settings.matchMinutes)) !== -1 ? Number(Settings.matchMinutes) : MATCH_MINUTES_DEFAULT;
   Settings.muted = !!Settings.muted;
+  const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
+  function bnDigits(v) { return String(v).replace(/[0-9]/g, (d) => BN_DIGITS[+d]); }
   try {
     const savedName = cleanName(localStorage.getItem('guli.name') || '');
     Settings.name = savedName || randomName();
@@ -83,22 +100,54 @@
     try {
       localStorage.setItem('guli.name', Settings.name);
       localStorage.setItem('guli.character', Settings.character);
-      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens }));
+      localStorage.setItem('gulimar_profile', JSON.stringify({ bots: Settings.bots, muted: Settings.muted, sens: Settings.sens, matchMinutes: Settings.matchMinutes }));
     } catch (err) { /* ignore */ }
   }
   saveProfile();
 
+  // Best results per map (most kills in one match), kept in localStorage.
+  const BEST_KEY = 'gulimar_best';
+  const bestByMap = {};
+  try { const raw = JSON.parse(localStorage.getItem(BEST_KEY) || '{}'); if (raw && typeof raw === 'object') Object.assign(bestByMap, raw); } catch (err) { /* ignore */ }
+  function bestFor(mapId) { return mapId && bestByMap[mapId] ? bestByMap[mapId] : null; }
+  function updateBest(mapId, kills) {
+    if (!mapId) return;
+    const cur = bestByMap[mapId];
+    if (!cur || Number(kills) > Number(cur.kills || 0)) {
+      bestByMap[mapId] = { kills: Number(kills) || 0 };
+      try { localStorage.setItem(BEST_KEY, JSON.stringify(bestByMap)); } catch (err) { /* ignore */ }
+    }
+  }
+
   // ---------- Weapons data (js/weapons.js) ----------
   const WDATA = window.GULI_WEAPONS || { WEAPONS: {}, PICKUP_WEAPONS: [], BOT_WEAPONS: [], KILL_LINES: {} };
   const { WEAPONS, PICKUP_WEAPONS, BOT_WEAPONS, KILL_LINES } = WDATA;
+  const ZOOM_LEVELS = Array.isArray(WDATA.ZOOM_LEVELS) && WDATA.ZOOM_LEVELS.length ? WDATA.ZOOM_LEVELS.slice() : [1, 2, 4, 7];
+  const GRENADES = WDATA.GRENADES || {
+    bomaa: { name: 'বোমা', color: '#f42a41', fuse: 1.6, radius: 185, dmg: 95 },
+    paad: { name: 'পাদ', color: '#7bd93a', fuse: 1.15, radius: 132, dmg: 14 },
+  };
 
   // ---------- Map data (js/maps.js) ----------
   const MAPS = Array.isArray(window.GULI_MAPS) && window.GULI_MAPS.length ? window.GULI_MAPS : [];
-  const DHAKA = MAPS[0] || null;
-  const SUNDARBANS = MAPS[1] || null;
-  const LAUNCH = MAPS[2] || null;
-  let selectedMap = DHAKA;
-  let map = DHAKA;
+  let selectedMap = MAPS[0] || null;
+  let map = selectedMap;
+
+  // ---------- HUD layout (top bar + corner buttons) ----------
+  // Top bar: [life + fuel] [timer] [gun card + bomb/gas chip]. Corners: small zoom (left) and settings (right).
+  const ZOOMUI = { x: 14, y: 14, w: 84, h: 38 };
+  const SETUI = { x: VIEW_W - 16 - 44, y: 14, w: 44, h: 40 };
+  const HUD_CARDS = {
+    fuel: { x: 326, y: 14, w: 208, h: 60 },
+    time: { x: 542, y: 14, w: 116, h: 60 },
+    ammo: { x: 666, y: 14, w: 288, h: 60 },
+  };
+  const GUN_HIT = { x: HUD_CARDS.ammo.x + 5, y: HUD_CARDS.ammo.y + 5, w: 188, h: 50 };
+  const NADE_HIT = { x: HUD_CARDS.ammo.x + 198, y: HUD_CARDS.ammo.y + 5, w: 84, h: 50 };
+  // Zoom level -> render scale. 1x = most zoom in (closest), 7x = most zoom out (widest).
+  const ZOOM_SCALES = { 1: 2.0, 2: 1.45, 4: 1.0, 7: 0.62 };
+  function zoomScaleForLevel(level) { return ZOOM_SCALES[level] || 1; }
+
 
   // ---------- Helpers ----------
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -173,7 +222,7 @@
     let s = 987654321;
     const r = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
     const arr = [];
-    for (let x = -300; x < 3800; x += 70 + r() * 90) {
+    for (let x = -300; x < 5200; x += 70 + r() * 90) {
       const w = 70 + r() * 80;
       const h = 90 + r() * 190;
       const windows = [];
@@ -191,7 +240,7 @@
     let s = 42424242;
     const r = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
     const arr = [];
-    for (let x = -300; x < 3900; x += 110 + r() * 110) {
+    for (let x = -300; x < 5300; x += 110 + r() * 110) {
       arr.push({ x, h: 110 + r() * 150, r: 46 + r() * 44 });
     }
     return arr;
@@ -267,8 +316,14 @@
         case 'shotgun': this.hiss(0.22, 0.5, 900, 'lowpass'); this.tone(140, 50, 0.18, 'sine', 0.35); break;
         case 'sniper': this.hiss(0.3, 0.38, 3000, 'highpass'); this.tone(900, 90, 0.22, 'sawtooth', 0.2); break;
         case 'rocket': this.hiss(0.45, 0.38, 500, 'lowpass'); this.tone(180, 60, 0.3, 'sawtooth', 0.2); break;
+        case 'flame': this.hiss(0.14, 0.24, 950, 'bandpass'); break;
+        case 'potka': this.tone(540, 190, 0.08, 'square', 0.18); this.hiss(0.09, 0.16, 1900, 'bandpass'); break;
+        case 'gas': this.hiss(0.6, 0.42, 650, 'bandpass'); this.tone(96, 52, 0.42, 'sawtooth', 0.14); break;
         case 'boom': this.hiss(0.7, 0.8, 420, 'lowpass'); this.tone(110, 32, 0.55, 'sine', 0.55); break;
         case 'hit': this.tone(260, 140, 0.05, 'square', 0.09); break;
+        case 'hitmark': this.tone(980, 700, 0.035, 'square', 0.12); break;
+        case 'pad': this.tone(220, 720, 0.16, 'sine', 0.3); this.hiss(0.08, 0.2, 1400, 'bandpass'); break;
+        case 'zip': this.hiss(0.24, 0.16, 2600, 'bandpass'); break;
         case 'kill': this.tone(660, 660, 0.1, 'triangle', 0.24); this.tone(990, 990, 0.16, 'triangle', 0.24, 0.09); break;
         case 'swing': this.hiss(0.14, 0.24, 1200, 'bandpass'); break;
         case 'whack': this.tone(150, 60, 0.12, 'square', 0.28); this.hiss(0.08, 0.28, 800, 'lowpass'); break;
@@ -283,7 +338,11 @@
   // ---------- Input ----------
   const keys = Object.create(null);
   const mouse = { sx: VIEW_W / 2, sy: VIEW_H / 2, x: 0, y: 0, down: false, prevDown: false };
-  const touch = { left: false, right: false, jet: false, fire: false };
+  let mouseMoveT = -1e9;
+  const touch = {
+    moveX: 0, moveY: 0, jetBtn: false, jet: false,
+    fire: false, aimActive: false, aimAng: 0, aimMag: 0,
+  };
 
   window.addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
@@ -296,6 +355,12 @@
         else if (e.code === 'KeyR') startReload(p);
         else if (e.code === 'KeyF' || e.code === 'KeyV') melee(p);
         else if (e.code === 'KeyG' || e.code === 'KeyE') throwGrenade(p);
+        else if (e.code === 'KeyB') { toggleNadeType(p); Sound.play('click'); }
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.code === 'Equal' || e.code === 'NumpadAdd') cycleZoom(1);
+        else if (e.code === 'Minus' || e.code === 'NumpadSubtract') cycleZoom(-1);
+        else if (e.code === 'Digit0' || e.code === 'Numpad0') resetZoom();
       }
     }
     if (!e.repeat && e.code === 'KeyM') {
@@ -307,11 +372,12 @@
     keys[e.code] = true;
   });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+  window.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || !e.pointerType) mouseMoveT = performance.now(); });
   window.addEventListener('blur', () => {
     for (const k in keys) keys[k] = false;
     mouse.down = false;
     mouse.prevDown = false;
-    touch.left = touch.right = touch.jet = touch.fire = false;
+    resetTouchInput();
   });
 
   function updateMousePos(e) {
@@ -319,7 +385,56 @@
     mouse.sx = (e.clientX - rect.left) * (VIEW_W / rect.width);
     mouse.sy = (e.clientY - rect.top) * (VIEW_H / rect.height);
   }
-  canvas.addEventListener('mousemove', updateMousePos);
+  function zoomHit(sx, sy) {
+    return sx >= ZOOMUI.x && sx <= ZOOMUI.x + ZOOMUI.w && sy >= ZOOMUI.y && sy <= ZOOMUI.y + ZOOMUI.h;
+  }
+  function setHit(sx, sy) {
+    return sx >= SETUI.x && sx <= SETUI.x + SETUI.w && sy >= SETUI.y && sy <= SETUI.y + SETUI.h;
+  }
+  function gunHit(sx, sy) {
+    return sx >= GUN_HIT.x && sx <= GUN_HIT.x + GUN_HIT.w && sy >= GUN_HIT.y && sy <= GUN_HIT.y + GUN_HIT.h;
+  }
+  function nadeHit(sx, sy) {
+    return sx >= NADE_HIT.x && sx <= NADE_HIT.x + NADE_HIT.w && sy >= NADE_HIT.y && sy <= NADE_HIT.y + NADE_HIT.h;
+  }
+  function overHud(sx, sy) {
+    return zoomHit(sx, sy) || setHit(sx, sy) || gunHit(sx, sy) || nadeHit(sx, sy);
+  }
+  function hudClick(sx, sy) {
+    if (!state || state.over) return false;
+    if (zoomHit(sx, sy)) {
+      Sound.init();
+      cycleZoom(1, true);
+      Sound.play('click');
+      return true;
+    }
+    if (setHit(sx, sy)) {
+      Sound.init(); Sound.play('click');
+      openSettings(true);
+      return true;
+    }
+    const p = state.player;
+    if (p && !p.dead) {
+      if (gunHit(sx, sy)) {
+        Sound.init();
+        if (p.slots[1] && p.slots[1].key) toggleWeapon(p);
+        else Sound.play('click');
+        return true;
+      }
+      if (nadeHit(sx, sy)) {
+        Sound.init();
+        toggleNadeType(p);
+        Sound.play('click');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  canvas.addEventListener('mousemove', (e) => {
+    updateMousePos(e);
+    if (state && !state.over) canvas.style.cursor = overHud(mouse.sx, mouse.sy) ? 'pointer' : 'crosshair';
+  });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 2) {
       if (state && !state.over && !state.player.dead) melee(state.player);
@@ -327,25 +442,121 @@
     }
     if (e.button !== 0) return;
     updateMousePos(e);
+    if (hudClick(mouse.sx, mouse.sy)) return;
     mouse.down = true;
   });
   window.addEventListener('mouseup', (e) => { if (e.button === 0) mouse.down = false; });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Touch / pen taps on the canvas HUD chips (zoom pill, settings, gun chip, bomb chip).
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    if (!state || state.over) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = (e.clientX - rect.left) * (VIEW_W / rect.width);
+    const sy = (e.clientY - rect.top) * (VIEW_H / rect.height);
+    if (hudClick(sx, sy)) e.preventDefault();
+  });
+  window.addEventListener('wheel', (e) => {
+    if (!state || state.over || !state.player || state.player.dead) return;
+    if (e.deltaY === 0) return;
+    e.preventDefault();
+    cycleZoom(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
 
-  // Touch buttons
-  function onTouchBtn(k, down) {
-    if (k === 'left') touch.left = down;
-    else if (k === 'right') touch.right = down;
-    else if (k === 'jet') touch.jet = down;
-    else if (k === 'fire') touch.fire = down;
-    else if (down && state && !state.over && !state.player.dead) {
-      const p = state.player;
-      if (k === 'switch') toggleWeapon(p);
-      else if (k === 'reload') startReload(p);
-      else if (k === 'melee') melee(p);
-      else if (k === 'nade') throwGrenade(p);
-    }
+  // ---------- Touch controls: move joystick (left), aim+fire joystick (right), action buttons ----------
+  function resetTouchInput() {
+    touch.moveX = 0; touch.moveY = 0; touch.jetBtn = false; touch.jet = false;
+    touch.fire = false; touch.aimActive = false; touch.aimMag = 0;
+    document.querySelectorAll('#touch .tjoy').forEach((el) => {
+      el.classList.remove('on');
+      const k = el.querySelector('.tknob');
+      if (k) k.style.transform = 'translate(0px, 0px)';
+    });
+    document.querySelectorAll('#touch .tbtn').forEach((b) => b.classList.remove('on'));
   }
+  function syncTouchNadeLabel() {
+    const btn = document.getElementById('btn-nade');
+    if (!btn) return;
+    const p = state && state.player;
+    const type = p && p.nadeType === 'paad' ? 'paad' : 'bomaa';
+    btn.textContent = GRENADES[type] ? GRENADES[type].name : 'বোমা';
+    btn.classList.toggle('gas', type === 'paad');
+  }
+  function onTouchBtn(k, down) {
+    if (k === 'jet') {
+      touch.jetBtn = down;
+      touch.jet = down || touch.moveY < -0.52;
+      return;
+    }
+    if (!down || !state || state.over || !state.player || state.player.dead) return;
+    const p = state.player;
+    if (k === 'switch') toggleWeapon(p);
+    else if (k === 'reload') startReload(p);
+    else if (k === 'melee') melee(p);
+    else if (k === 'nade') throwGrenade(p);
+  }
+  const JOY_R = 40;
+  function setupJoystick(id, onMove) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const knob = el.querySelector('.tknob');
+    let pid = null;
+    const apply = (e) => {
+      const r = el.getBoundingClientRect();
+      const dx = e.clientX - (r.left + r.width / 2);
+      const dy = e.clientY - (r.top + r.height / 2);
+      const m = Math.hypot(dx, dy);
+      const cl = Math.min(1, m / JOY_R);
+      const nx = m > 0.001 ? dx / m : 0, ny = m > 0.001 ? dy / m : 0;
+      if (knob) knob.style.transform = 'translate(' + (nx * cl * JOY_R).toFixed(1) + 'px, ' + (ny * cl * JOY_R).toFixed(1) + 'px)';
+      onMove(nx * cl, ny * cl, cl, false);
+    };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (pid !== null) return;
+      pid = e.pointerId;
+      Sound.init();
+      el.classList.add('on');
+      try { el.setPointerCapture(pid); } catch (err) { /* ignore */ }
+      apply(e);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pid) return;
+      e.preventDefault();
+      apply(e);
+    });
+    const end = (e) => {
+      if (pid === null || e.pointerId !== pid) return;
+      pid = null;
+      el.classList.remove('on');
+      if (knob) knob.style.transform = 'translate(0px, 0px)';
+      onMove(0, 0, 0, true);
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    el.addEventListener('lostpointercapture', end);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+  setupJoystick('joy-move', (x, y, mag, reset) => {
+    if (reset) {
+      touch.moveX = 0; touch.moveY = 0;
+      touch.jet = touch.jetBtn;
+      return;
+    }
+    touch.moveX = Math.abs(x) > 0.24 ? x : 0;
+    touch.moveY = y;
+    touch.jet = touch.jetBtn || y < -0.52;
+  });
+  setupJoystick('joy-aim', (x, y, mag, reset) => {
+    if (reset) {
+      touch.aimActive = false; touch.fire = false; touch.aimMag = 0;
+      return;
+    }
+    touch.aimActive = true;
+    touch.fire = true;
+    touch.aimMag = mag;
+    if (mag > 0.12) touch.aimAng = Math.atan2(y, x);
+  });
   document.querySelectorAll('#touch .tbtn').forEach((btn) => {
     const k = btn.dataset.k;
     const down = (e) => {
@@ -369,6 +580,65 @@
 
   // ---------- Match state ----------
   let state = null;
+  // Platform graph for the current map (built in buildNav, read by the bot controller).
+  let NAV = null;
+
+  // Per-weapon discrete zoom levels (1x, 2x, 4x, 7x). state.camera is the top-left visible world point.
+  function zoomCfgFor(f) {
+    const levels = zoomLevelsFor(f);
+    return { min: levels[0], max: levels[levels.length - 1], levels };
+  }
+  function zoomKeyFor(f) {
+    const slot = f && f.slots ? f.slots[f.idx] : null;
+    return (slot && slot.key) || 'gulel';
+  }
+  function zoomLevelsFor(f) {
+    // Every weapon cycles the same four levels with the single zoom button: 1x → 2x → 4x → 7x.
+    const levels = ZOOM_LEVELS.filter((v, i) => ZOOM_LEVELS.indexOf(v) === i).sort((a, b) => a - b);
+    return levels.length ? levels : [1];
+  }
+  function retargetZoom(f, snap) {
+    if (!state || !f || !f.isPlayer) return;
+    const levels = zoomLevelsFor(f), key = zoomKeyFor(f);
+    if (!state.zoomPrefs) state.zoomPrefs = {};
+    let z = state.zoomPrefs[key];
+    if (levels.indexOf(z) === -1) z = levels[0];
+    state.zoomPrefs[key] = z;
+    state.zoomTarget = z;
+    if (snap || state.zoom == null) state.zoom = zoomScaleForLevel(z);
+  }
+  function cycleZoom(dir, wrap) {
+    if (!state || state.over || !state.player) return;
+    const levels = zoomLevelsFor(state.player), key = zoomKeyFor(state.player);
+    if (!state.zoomPrefs) state.zoomPrefs = {};
+    const cur = state.zoomTarget != null ? state.zoomTarget : levels[0];
+    let idx = levels.indexOf(cur);
+    if (idx < 0) {
+      idx = 0;
+      for (let i = 0; i < levels.length; i++) if (levels[i] <= cur) idx = i;
+    }
+    let nextIdx = idx + (dir >= 0 ? 1 : -1);
+    if (wrap) nextIdx = (nextIdx + levels.length) % levels.length;
+    else nextIdx = clamp(nextIdx, 0, levels.length - 1);
+    const next = levels[nextIdx];
+    state.zoomPrefs[key] = next;
+    state.zoomTarget = next;
+  }
+  function resetZoom() {
+    if (!state || state.over || !state.player) return;
+    const levels = zoomLevelsFor(state.player), key = zoomKeyFor(state.player);
+    if (!state.zoomPrefs) state.zoomPrefs = {};
+    state.zoomPrefs[key] = levels[0];
+    state.zoomTarget = levels[0];
+  }
+  function toggleNadeType(f) {
+    if (!f) return;
+    f.nadeType = f.nadeType === 'paad' ? 'bomaa' : 'paad';
+    if (f.isPlayer) syncTouchNadeLabel();
+  }
+  function nadeTypeName(f) {
+    return f && f.nadeType === 'paad' ? 'পাদ' : 'বোমা';
+  }
 
   function gulelSlot() {
     return { key: 'gulel', mag: WEAPONS.gulel.mag, reserve: Infinity };
@@ -385,10 +655,12 @@
       slots: [gulelSlot(), { key: null, mag: 0, reserve: 0 }],
       idx: 0,
       cooldown: 0, reloadT: 0,
-      grenades: GRENADE_MAX, nadeCd: 0,
+      grenades: GRENADE_MAX, nadeCd: 0, nadeType: 'bomaa',
       meleeCd: 0, meleeSwing: 0,
       dead: false, respawnTimer: 0, hitFlash: 0,
-      kills: 0, deaths: 0, shootTimer: 0, nadeTimer: 2,
+      kills: 0, deaths: 0, shootTimer: 0, nadeTimer: 2, focus: null, seenT: 0,
+      zip: null, zipCd: 0, spikeCd: 0,
+      death: null,
     };
   }
 
@@ -404,32 +676,46 @@
       f.idx = 0;
     } else {
       const k = randPick(BOT_WEAPONS);
-      const d = WEAPONS[k];
-      f.slots = [{ key: k, mag: d.mag, reserve: d.reserve }, gulelSlot()];
-      f.idx = 0;
+      const d = WEAPONS[k] || WEAPONS.gulel;
+      f.slots = [gulelSlot(), { key: k, mag: d.mag, reserve: d.reserve }];
+      f.idx = 1;
     }
     f.reloadT = 0;
     f.cooldown = 0;
     f.grenades = GRENADE_MAX;
     f.nadeCd = 0;
+    if (!f.isPlayer) f.nadeType = Math.random() < 0.4 ? 'paad' : 'bomaa';
     f.meleeCd = 0;
     f.meleeSwing = 0;
     f.nadeTimer = 2 + Math.random() * 3;
+    f.focus = null; f.seenT = 0;
+    f.zip = null; f.zipCd = 0; f.spikeCd = 0;
+    // reset bot navigation state
+    f.navPath = null; f.navNode = -1; f.navGoalNode = -1; f.fly = null;
+    f.stuckT = 0; f.unstickT = 0; f.unstickDir = 0; f.chk = 0;
+    f.lootGoal = null; f.lootT = 0; f.repathT = 0; f.banNode = -1; f.banT = 0;
+    f.strafeDir = 0; f.strafeT = 0; f.navWait = false;
+    f.lastX = f.x; f.lastY = f.y;
   }
 
   function newMatch(m) {
     map = m;
+    WORLD = { w: m.w, h: m.h };
+    NAV = buildNav(m);
+    // Put moving platforms back at their start position.
+    for (const bl of m.blocks) if (bl.move) { bl.x = bl.move.x0; bl.dx = 0; }
     const pdef = charById(Settings.character);
     const pname = cleanName(Settings.name) || randomName();
     const player = makeFighter(pname, pdef.colors.accent, true, m.spawns[0]);
     player.charId = pdef.id;
+    player.nadeType = 'bomaa';
     resetLoadout(player);
     // Bots: different characters (never the player's) and random names from the list.
     const botChars = CHARACTERS.filter((c) => c.id !== pdef.id);
     for (let i = botChars.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = botChars[i]; botChars[i] = botChars[j]; botChars[j] = tmp; }
     const botNames = NAMES.slice();
     for (let i = botNames.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const tmp = botNames[i]; botNames[i] = botNames[j]; botNames[j] = tmp; }
-    const botSpawns = [2, 3, 7, 5];
+    const botSpawns = [2, 4, 7, 8];
     const bots = [];
     for (let i = 0; i < Settings.bots; i++) {
       const bdef = botChars[i % botChars.length];
@@ -447,24 +733,29 @@
     }));
     const kits = m.kits.map((k) => ({ x: k.x, y: k.y, active: true, timer: 0 }));
     state = {
-      time: MATCH_TIME, elapsed: 0, over: false, countdown: 3, cdShown: 4, goT: 0,
+      time: Settings.matchMinutes * 60, elapsed: 0, over: false, countdown: 3, cdShown: 4, goT: 0,
       map: m,
       player,
       fighters: [player, ...bots],
-      bullets: [], grenades: [], effects: [], pickups, kits, feed: [],
+      bullets: [], grenades: [], gasClouds: [], effects: [], pickups, kits, feed: [], hitmark: null,
+      fuels: (m.fuels || []).map((p) => ({ x: p.x, y: p.y, active: true, timer: 0 })),
       camera: { x: 0, y: 0 },
+      zoom: 1, zoomTarget: 1, zoomPrefs: {},
       shake: 0,
     };
-    touch.left = touch.right = touch.jet = touch.fire = false;
+    resetTouchInput();
+    syncTouchNadeLabel();
     mouse.down = false; mouse.prevDown = false;
+    retargetZoom(player, true);
     const cam = state.camera;
-    cam.x = clamp(player.x - VIEW_W / 2, 0, WORLD.w - VIEW_W);
-    cam.y = clamp(player.y - VIEW_H / 2 + 40, 0, WORLD.h - VIEW_H);
+    const z0 = state.zoom, visW = VIEW_W / z0, visH = VIEW_H / z0;
+    cam.x = clamp(player.x - visW / 2, 0, Math.max(0, WORLD.w - visW));
+    cam.y = clamp(player.y - visH / 2 + 40, 0, Math.max(0, WORLD.h - visH));
   }
 
   function addFeed(text, color) {
     state.feed.unshift({ text, color, t: 0 });
-    if (state.feed.length > 5) state.feed.pop();
+    if (state.feed.length > 3) state.feed.pop();
   }
 
   function distToPlayer(e) {
@@ -480,7 +771,10 @@
     f.idx = idx;
     f.reloadT = 0;
     f.cooldown = Math.max(f.cooldown, 0.18);
-    if (f.isPlayer) Sound.play('reload');
+    if (f.isPlayer) {
+      Sound.play('reload');
+      retargetZoom(f, false);
+    }
   }
 
   function toggleWeapon(f) {
@@ -492,6 +786,7 @@
     const slot = curSlot(f);
     if (!slot || !slot.key) return;
     const def = WEAPONS[slot.key];
+    if (!def) return;
     if (slot.mag >= def.mag || slot.reserve <= 0) return;
     f.reloadT = def.reload;
     if (f.isPlayer) Sound.play('reload');
@@ -501,6 +796,7 @@
     const slot = curSlot(f);
     if (!slot || !slot.key) return;
     const def = WEAPONS[slot.key];
+    if (!def) return;
     const need = def.mag - slot.mag;
     if (slot.reserve === Infinity) {
       slot.mag = def.mag;
@@ -516,6 +812,7 @@
     const slot = curSlot(e);
     if (!slot || !slot.key) return;
     const def = WEAPONS[slot.key];
+    if (!def) return;
     if (slot.mag <= 0) {
       if (slot.reserve > 0) startReload(e);
       else if (e.idx !== 0) switchWeapon(e, 0);
@@ -524,25 +821,31 @@
     e.cooldown = def.cooldown;
     if (e.rig) e.rig.recoil = 1;
     const ox = e.x + Math.cos(e.aim) * 24, oy = e.y - 6 + Math.sin(e.aim) * 24;
+    const baseLife = def.life || (def.kind === 'rocket' ? 3 : 1.4);
     for (let i = 0; i < def.pellets; i++) {
       const a = e.aim + (Math.random() - 0.5) * 2 * def.spread;
-      const speed = def.speed * (def.pellets > 1 ? 0.85 + Math.random() * 0.3 : 1);
-      state.bullets.push({
+      const speed = def.speed * (def.pellets > 1 || def.kind === 'flame' ? 0.85 + Math.random() * 0.3 : 1);
+      const shot = {
         x: ox, y: oy,
         vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
-        owner: e, dmg: def.dmg,
-        life: def.kind === 'rocket' ? 3 : 1.4,
-        kind: def.kind, color: def.color,
-      });
+        owner: e, dmg: e.isPlayer ? def.dmg : Math.max(1, Math.round(def.dmg * BOT_DMG)),
+        life: baseLife * (def.pellets > 1 || def.kind === 'flame' ? 0.85 + Math.random() * 0.3 : 1),
+        kind: def.kind, color: def.color, wkey: slot.key,
+      };
+      if (def.boomR) { shot.boomR = def.boomR; shot.boomDmg = def.boomDmg; }
+      if (def.kind === 'flame') { shot.life0 = baseLife; shot.r = 6 + Math.random() * 5; }
+      state.bullets.push(shot);
     }
     slot.mag--;
     if (def.kick) {
       e.vx -= Math.cos(e.aim) * def.kick;
       e.vy -= Math.sin(e.aim) * def.kick;
     }
-    state.effects.push({ type: 'flash', x: ox, y: oy, color: def.color, t: 0, life: 0.07 });
-    if (state.effects.length > 400) state.effects.splice(0, state.effects.length - 400);
-    if (e.isPlayer || distToPlayer(e) < 700) Sound.play(def.snd);
+    if (def.kind !== 'flame') state.effects.push({ type: 'flash', x: ox, y: oy, color: def.color, t: 0, life: 0.085 });
+    if (state.effects.length > 480) state.effects.splice(0, state.effects.length - 480);
+    if (e.isPlayer || distToPlayer(e) < 700) {
+      if (def.kind !== 'flame' || Math.random() < 0.2) Sound.play(def.snd);
+    }
     if (slot.mag === 0) {
       if (slot.reserve > 0) startReload(e);
       else if (e.idx !== 0) switchWeapon(e, 0);
@@ -574,16 +877,23 @@
     if (hit) Sound.play('whack');
   }
 
+  function currentNadeType(f) {
+    return f && f.nadeType === 'paad' ? 'paad' : 'bomaa';
+  }
+
   function throwGrenade(f) {
     if (f.dead || f.grenades <= 0 || f.nadeCd > 0) return;
+    const type = currentNadeType(f);
+    const gd = GRENADES[type] || GRENADES.bomaa;
     f.grenades--;
     f.nadeCd = 0.5;
+    const sp = 660;
     state.grenades.push({
-      x: f.x + Math.cos(f.aim) * 22,
-      y: f.y - 8 + Math.sin(f.aim) * 22,
-      vx: Math.cos(f.aim) * 700 + f.vx * 0.4,
-      vy: Math.sin(f.aim) * 700 - 140,
-      fuse: 1.6, owner: f, spin: 0,
+      x: f.x + Math.cos(f.aim) * 24,
+      y: f.y - 8 + Math.sin(f.aim) * 24,
+      vx: Math.cos(f.aim) * sp + f.vx * 0.3,
+      vy: Math.sin(f.aim) * sp + f.vy * 0.2 - 30,
+      fuse: gd.fuse || 1.6, type, owner: f, spin: 0,
     });
     if (f.isPlayer || distToPlayer(f) < 700) Sound.play('throw');
   }
@@ -593,8 +903,17 @@
     f.hp -= amount;
     f.hitFlash = 0.15;
     if (f.rig) f.rig.flash = 0.08;
-    if ((source && source.isPlayer) || f.isPlayer) Sound.play('hit');
+    if ((source && source.isPlayer) || f.isPlayer) {
+      if (kind !== 'mashal' || Math.random() < 0.2) Sound.play('hit');
+    }
     if (f.hp <= 0) kill(f, source, kind);
+  }
+
+  function weaponNameBn(kind) {
+    if (!kind) return '';
+    const extra = { bomaa: 'বোমা', paad: 'পাদ', rocket: 'রকেট', lathi: 'লাঠি', spike: 'কাঁটা', water: 'পানি' };
+    if (WEAPONS && WEAPONS[kind] && WEAPONS[kind].name) return WEAPONS[kind].name;
+    return extra[kind] || '';
   }
 
   function kill(victim, killer, kind) {
@@ -602,20 +921,19 @@
     victim.deaths++;
     victim.respawnTimer = RESPAWN_TIME;
     victim.vx = 0; victim.vy = 0; victim.jetting = false; victim.hp = 0;
-    const vdef = charById(victim.charId);
-    const dieLine = randPick(vdef.lines.die);
-    victim.lastLine = dieLine;
-    victim.bubble = { text: dieLine, t: 0 };
+    victim.bubble = null;
+    victim.death = { by: killer && killer !== victim ? killer.name : '', kind: kind || '' };
     let entry;
     if (killer && killer !== victim) {
       killer.kills++;
       const kdef = charById(killer.charId);
       const killLine = randPick(kdef.lines.kill);
       killer.bubble = { text: killLine, t: 0 };
-      entry = { t: 0, kills: true, killer, victim, line: killLine, own: killer.isPlayer || victim.isPlayer, ownKill: killer.isPlayer };
+      entry = { t: 0, kills: true, killer, victim, line: killLine, own: killer.isPlayer || victim.isPlayer, ownKill: killer.isPlayer, kind: kind || '' };
       if (killer.isPlayer) Sound.play('kill');
     } else {
-      entry = { t: 0, kills: true, killer: null, victim, text: randPick(KILL_LINES[kind] || ['ধপাস!']), own: victim.isPlayer, ownKill: false };
+      const lines = KILL_LINES[kind] || (kind === 'rocket' ? KILL_LINES.bajrapat : null) || ['ধপাস!'];
+      entry = { t: 0, kills: true, killer: null, victim, text: randPick(lines), own: victim.isPlayer, ownKill: false, kind: kind || '' };
     }
     state.feed.unshift(entry);
     if (state.feed.length > 5) state.feed.pop();
@@ -636,21 +954,52 @@
         f.vx += nx * push;
         f.vy += ny * push - 140 * fall;
         if (f !== owner && d < radius * 0.88) {
-          damage(f, Math.round(dmg * fall) + 10, owner, kind);
+          const k = owner && !owner.isPlayer ? BOT_DMG : 1;
+          damage(f, Math.max(1, Math.round((dmg * fall + 10) * k)), owner, kind);
         }
       }
     }
   }
 
+  // Pick a spawn away from living enemies and the spot the fighter just died on.
+  function pickSpawn(f) {
+    const list = map.spawns;
+    if (!list || !list.length) return { x: 0, y: 0 };
+    const dx0 = f.x, dy0 = f.y;
+    let best = list[0], bestScore = -Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const sp = list[i];
+      let minE = 99999;
+      for (const o of state.fighters) {
+        if (o === f || o.dead) continue;
+        const d = Math.hypot(o.x - sp.x, o.y - sp.y);
+        if (d < minE) minE = d;
+      }
+      let score = Math.min(minE, 900);
+      if (minE < 260) score -= (260 - minE) * 4.5;
+      const dDeath = Math.hypot(sp.x - dx0, sp.y - dy0);
+      if (dDeath < 170) score -= (170 - dDeath) * 2.2;
+      // mild preference for spawns nobody is standing on / near
+      for (const o of state.fighters) {
+        if (o === f) continue;
+        const d = Math.hypot(o.x - sp.x, o.y - sp.y);
+        if (d < 70) score -= 300;
+      }
+      score += Math.random() * 28;
+      if (score > bestScore) { bestScore = score; best = sp; }
+    }
+    return best;
+  }
+
   function respawn(f) {
-    const sp = randPick(map.spawns);
+    const sp = pickSpawn(f);
     f.x = sp.x; f.y = sp.y;
     f.vx = 0; f.vy = 0;
     f.hp = f.maxHp;
     f.fuel = FUEL_MAX; f.fuelWait = 0;
     f.dead = false; f.hitFlash = 0; f.jetting = false;
     f.grounded = false; f.blockedX = 0;
-    f.aim = 0;
+    f.aim = 0; f.focus = null; f.seenT = 0;
     f.bubble = null;
     if (f.rig) {
       f.rig.deadT = 0; f.rig.spawnT = 0.7; f.rig.flash = 0; f.rig.recoil = 0; f.rig.meleeP = -1;
@@ -658,10 +1007,49 @@
       f.rig.slackV[0] = f.rig.slackV[1] = f.rig.slackV[2] = f.rig.slackV[3] = 0;
     }
     resetLoadout(f);
+    if (f.isPlayer) retargetZoom(f, true);
   }
 
   // ---------- Physics ----------
   function stepFighter(f, move, wantJet, dt) {
+    // Zipline: grab a rope in the air (not while jetting) and slide to its low end. Jet lets go.
+    if (f.zip) {
+      const z = f.zip.z;
+      f.zip.t += (ZIP_SPEED * dt) / z.len;
+      if (f.zip.t >= 1 || wantJet) {
+        f.vx = z.ux * ZIP_SPEED * (wantJet ? 0.4 : 0.8);
+        f.vy = z.uy * ZIP_SPEED * (wantJet ? 0.4 : 0.8) - (wantJet ? 170 : 0);
+        f.zip = null; f.zipCd = 0.5;
+      } else {
+        const t = f.zip.t;
+        f.x = z.x1 + z.dx * t;
+        f.y = z.y1 + z.dy * t + 18;
+        f.vx = z.ux * ZIP_SPEED; f.vy = z.uy * ZIP_SPEED;
+        f.grounded = false; f.jetting = false;
+        if (f.isPlayer) Sound.setJet(false);
+        return;
+      }
+    } else if (map.zips && !f.grounded && !wantJet && f.zipCd <= 0) {
+      for (const z of map.zips) {
+        if (f.x < z.minx - 40 || f.x > z.maxx + 40) continue;
+        if (f.y - 18 < Math.min(z.y1, z.y2) - 70 || f.y - 18 > Math.max(z.y1, z.y2) + 50) continue;
+        const tt = clamp(((f.x - z.x1) * z.dx + ((f.y - 18) - z.y1) * z.dy) / z.len2, 0, 1);
+        const px = z.x1 + z.dx * tt, py = z.y1 + z.dy * tt;
+        if (Math.hypot(f.x - px, (f.y - 18) - py) < 32) {
+          f.zip = { z, t: tt };
+          f.vy = 0;
+          if (f.isPlayer) Sound.play('zip');
+          break;
+        }
+      }
+    }
+    // Ride moving platforms (the Sundarbans nouka).
+    if (f.grounded) {
+      for (const bl of map.blocks) {
+        if (!bl.move || !bl.dx) continue;
+        if (f.x + f.w / 2 > bl.x && f.x - f.w / 2 < bl.x + bl.w && Math.abs(f.y + f.h / 2 - bl.y) < 4) f.x += bl.dx;
+      }
+    }
     if (move !== 0) {
       f.vx += move * MOVE_ACCEL * dt;
       if (Math.sign(f.vx) === move && Math.abs(f.vx) > MOVE_MAX && Math.abs(f.vx - move * MOVE_ACCEL * dt) <= MOVE_MAX) {
@@ -703,8 +1091,8 @@
     f.x += f.vx * dt;
     for (const bl of map.blocks) {
       if (!overlapsBlock(f, bl)) continue;
-      if (f.vx > 0) { f.x = bl.x - f.w / 2; f.blockedX = 1; }
-      else if (f.vx < 0) { f.x = bl.x + bl.w + f.w / 2; f.blockedX = -1; }
+      if (f.vx > 0) { f.x = bl.x - f.w / 2 - 0.01; f.blockedX = 1; }
+      else if (f.vx < 0) { f.x = bl.x + bl.w + f.w / 2 + 0.01; f.blockedX = -1; }
       f.vx = 0;
     }
     if (f.x < f.w / 2) { f.x = f.w / 2; f.blockedX = -1; if (f.vx < 0) f.vx = 0; }
@@ -718,6 +1106,33 @@
       else if (f.vy < 0) { f.y = bl.y + bl.h + f.h / 2; f.vy = 0; }
     }
 
+    // Jump pads (bouncy tarpaulin) launch fighters up.
+    if (map.pads) {
+      for (const pd of map.pads) {
+        if (Math.abs(f.x - pd.x) < pd.r && f.y + f.h / 2 > pd.y - 26 && f.y + f.h / 2 < pd.y + 20 && f.vy >= -80) {
+          f.vy = -PAD_LAUNCH;
+          f.grounded = false;
+          if (f.isPlayer || distToPlayer(f) < 900) Sound.play('pad');
+          state.effects.push({ type: 'puff', x: pd.x, y: pd.y - 6, vx: 0, vy: -90, t: 0, life: 0.3, r: 9 });
+          break;
+        }
+      }
+    }
+    // Spikes and hot funnels hurt and knock the fighter away.
+    if (map.hazards && f.spikeCd <= 0) {
+      for (const hz of map.hazards) {
+        if (f.x + f.w / 2 > hz.x && f.x - f.w / 2 < hz.x + hz.w && f.y + f.h / 2 > hz.y && f.y - f.h / 2 < hz.y + hz.h) {
+          f.spikeCd = 0.7;
+          f.vy = -560;
+          f.vx += (f.x < hz.x + hz.w / 2 ? -1 : 1) * 260;
+          f.grounded = false;
+          Sound.play('whack');
+          damage(f, SPIKE_DMG, null, 'spike');
+          break;
+        }
+      }
+    }
+
     // Water hazard
     if (map.water && f.y + f.h / 2 > map.water.y + 14 && !f.dead) {
       state.effects.push({ type: 'splash', x: f.x, y: map.water.y, t: 0, life: 0.5 });
@@ -726,6 +1141,8 @@
       return;
     }
 
+    if (f.zipCd > 0) f.zipCd -= dt;
+    if (f.spikeCd > 0) f.spikeCd -= dt;
     if (f.hitFlash > 0) f.hitFlash -= dt;
     if (f.cooldown > 0) f.cooldown -= dt;
     if (f.nadeCd > 0) f.nadeCd -= dt;
@@ -768,28 +1185,589 @@
       mouse.prevDown = false;
       return;
     }
-    const left = keys['KeyA'] || keys['ArrowLeft'] || (IS_TOUCH && touch.left);
-    const right = keys['KeyD'] || keys['ArrowRight'] || (IS_TOUCH && touch.right);
+    const kLeft = keys['KeyA'] || keys['ArrowLeft'];
+    const kRight = keys['KeyD'] || keys['ArrowRight'];
+    let move = (kRight ? 1 : 0) - (kLeft ? 1 : 0);
+    if (IS_TOUCH && Math.abs(touch.moveX) > 0.24) move = touch.moveX > 0 ? 1 : -1;
     const jet = keys['KeyW'] || keys['Space'] || keys['ArrowUp'] || (IS_TOUCH && touch.jet);
-    const move = (right ? 1 : 0) - (left ? 1 : 0);
 
-    if (IS_TOUCH) {
+    // Aim: right aim joystick (touch) > mouse (when recently moved) > gentle auto-aim on phones.
+    const mouseActive = !IS_TOUCH || (performance.now() - mouseMoveT < 2500);
+    if (IS_TOUCH && touch.aimActive && touch.aimMag > 0.12) {
+      p.aim = touch.aimAng;
+    } else if (mouseActive) {
+      // Direct aim: the gun points straight at the cursor, with no turn delay.
+      const z = state.zoom || 1;
+      mouse.x = state.camera.x + mouse.sx / z;
+      mouse.y = state.camera.y + mouse.sy / z;
+      p.aim = Math.atan2(mouse.y - (p.y - 8), mouse.x - p.x);
+    } else {
       const t = autoAimTarget(p);
       if (t) turnToward(p, Math.atan2((t.y - 4) - (p.y - 8), t.x - p.x), 18 * Settings.sens, dt);
-    } else {
-      mouse.x = state.camera.x + mouse.sx;
-      mouse.y = state.camera.y + mouse.sy;
-      turnToward(p, Math.atan2(mouse.y - (p.y - 8), mouse.x - p.x), 14 + 14 * Settings.sens, dt);
     }
 
     stepFighter(p, move, jet, dt);
     Sound.setJet(p.jetting && !state.over);
 
-    const held = IS_TOUCH ? touch.fire : (mouse.down || keys['KeyJ']);
-    const pressed = held && !mouse.prevDown;
+    // Holding fire (mouse, J or the aim joystick) shoots again as soon as the cooldown ends, for every weapon.
+    const held = mouse.down || keys['KeyJ'] || (IS_TOUCH && touch.fire);
     const def = curDef(p);
-    if (def && ((def.auto && held) || (!def.auto && pressed))) fire(p);
+    if (!p.dead && def && held) fire(p);
     mouse.prevDown = held;
+  }
+
+  // ---------- Bot navigation ----------
+  function navOverlapBox(x, y, bl, hw, hh) {
+    return x + hw > bl.x && x - hw < bl.x + bl.w && y + hh > bl.y && y - hh < bl.y + bl.h;
+  }
+  const isLowProp = (bl) => bl.style === 'teastall' || bl.style === 'rickshaw';
+  const navClampX = (x, n) => Math.max(n.x0, Math.min(n.x1, x));
+
+  // Approximate the real fighter physics for jump pad and zipline exit trajectories.
+  function navSimFlight(m, st, moveDir, maxT) {
+    const dt = 1 / 60, hw = EW / 2, hh = EH / 2;
+    let x = st.x, y = st.y, vx = st.vx, vy = st.vy, t = 0;
+    for (; t < maxT; t += dt) {
+      if (moveDir !== 0) {
+        vx += moveDir * MOVE_ACCEL * dt;
+        if (Math.sign(vx) === moveDir && Math.abs(vx) > MOVE_MAX) vx = moveDir * MOVE_MAX;
+      } else if (vx !== 0) vx -= vx * Math.min(1, 1.2 * dt);
+      vy += GRAVITY * dt; if (vy > 1100) vy = 1100;
+      x += vx * dt;
+      for (const bl of m.blocks) {
+        if (!navOverlapBox(x, y, bl, hw, hh)) continue;
+        if (vx > 0) x = bl.x - hw - 0.01; else if (vx < 0) x = bl.x + bl.w + hw + 0.01;
+        vx = 0;
+      }
+      if (x < hw) { x = hw; if (vx < 0) vx = 0; }
+      if (x > m.w - hw) { x = m.w - hw; if (vx > 0) vx = 0; }
+      y += vy * dt;
+      for (let bi = 0; bi < m.blocks.length; bi++) {
+        const bl = m.blocks[bi];
+        if (!navOverlapBox(x, y, bl, hw, hh)) continue;
+        if (vy > 0) return { res: 'land', bi, x, y: bl.y - hh, t };
+        if (vy < 0) { y = bl.y + bl.h + hh; vy = 0; }
+      }
+      if (m.water && y + hh > m.water.y + 14) return { res: 'water', x, y, t };
+    }
+    return { res: 'timeout', x, y, t };
+  }
+
+  // Build the platform graph for a map: nodes are walkable block-top spans, edges are
+  // walk / drop / jetpack / jump pad / zipline moves. Called once per match.
+  function buildNav(m) {
+    const nodes = [];
+    m.blocks.forEach((A, i) => {
+      if (isLowProp(A)) return;
+      const lo = A.x + EW / 2 + 0.5, hi = A.x + A.w - EW / 2 - 0.5;
+      if (hi - lo < 12) return;
+      const cuts = [];
+      m.blocks.forEach((B, j) => {
+        if (i === j || isLowProp(B)) return;
+        if (B.y < A.y - 2 && B.y + B.h > A.y - (EH + 2)) cuts.push([B.x - EW / 2 - 1, B.x + B.w + EW / 2 + 1]);
+      });
+      cuts.sort((a, b) => a[0] - b[0]);
+      let segs = [[lo, hi]];
+      for (const c of cuts) {
+        const out = [];
+        for (const s of segs) {
+          if (c[1] <= s[0] || c[0] >= s[1]) { out.push(s); continue; }
+          if (c[0] > s[0]) out.push([s[0], c[0]]);
+          if (c[1] < s[1]) out.push([c[1], s[1]]);
+        }
+        segs = out;
+      }
+      for (const s of segs) {
+        if (s[1] - s[0] < 16) continue;
+        nodes.push({
+          bi: i, x0: s[0], x1: s[1], top: A.y, style: A.style,
+          rawX0: A.x, rawX1: A.x + A.w, edges: [],
+        });
+      }
+    });
+    const nodeAt = (bi, x, margin) => {
+      margin = margin || 0;
+      for (let k = 0; k < nodes.length; k++) {
+        const n = nodes[k];
+        if (n.bi === bi && x >= n.x0 - margin && x <= n.x1 + margin) return k;
+      }
+      return -1;
+    };
+    const addEdge = (i, j, e) => { e.to = j; nodes[i].edges.push(e); };
+    const spanGap = (a, b) => Math.max(0, b.x0 - a.x1, a.x0 - b.x1);
+    const rawGap = (a, b) => Math.max(0, b.rawX0 - a.rawX1, a.rawX0 - b.rawX1);
+    const landIn = (a, b) => {
+      if (a.x1 < b.x0) return b.x0 + 6;
+      if (a.x0 > b.x1) return b.x1 - 6;
+      return (Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2;
+    };
+
+    // Walk across touching tops of two different blocks (never between cut spans of one block).
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = 0; j < nodes.length; j++) {
+        if (i === j) continue;
+        const a = nodes[i], b = nodes[j];
+        if (a.bi === b.bi) continue;
+        const dy = b.top - a.top;
+        if (Math.abs(dy) > 2) continue;
+        if (rawGap(a, b) > 1) continue;
+        if (spanGap(a, b) > EW + 2) continue; // a wall/overhead cut blocks the seam
+        let landX;
+        if (b.x0 > a.x1) landX = Math.min(b.x1, b.x0 + 4);
+        else if (b.x1 < a.x0) landX = Math.max(b.x0, b.x1 - 4);
+        else landX = (Math.max(a.x0, b.x0) + Math.min(a.x1, b.x1)) / 2;
+        addEdge(i, j, { type: 'walk', landX, cost: (spanGap(a, b) + 24) / MOVE_MAX });
+      }
+    }
+
+    // Stepping off an open physical block edge and steering in the air toward tx.
+    // Returns { ok, t } when the fighter lands on node block b inside its open span.
+    function simDrop(A, side, tx, b) {
+      const dt = 1 / 60, hw = EW / 2, hh = EH / 2;
+      let x = side < 0 ? A.x - hw + 1 : A.x + A.w + hw - 1;
+      let y = A.y - hh - 0.01;
+      let vx = side * MOVE_MAX * 0.85, vy = 0, t = 0;
+      for (; t < 2.6; t += dt) {
+        const dx = tx - x;
+        const move = Math.abs(dx) > 5 ? (dx > 0 ? 1 : -1) : 0;
+        if (move !== 0) {
+          vx += move * MOVE_ACCEL * dt;
+          if (Math.sign(vx) === move && Math.abs(vx) > MOVE_MAX) vx = move * MOVE_MAX;
+        } else if (vx !== 0) {
+          vx -= vx * Math.min(1, 1.2 * dt);
+          if (Math.abs(vx) < 5) vx = 0;
+        }
+        vy += GRAVITY * dt; if (vy > 1100) vy = 1100;
+        // X axis against blocks
+        x += vx * dt;
+        for (let bi = 0; bi < m.blocks.length; bi++) {
+          const bl = m.blocks[bi];
+          if (!navOverlapBox(x, y, bl, hw, hh)) continue;
+          if (vx > 0) x = bl.x - hw - 0.01; else if (vx < 0) x = bl.x + bl.w + hw + 0.01;
+          vx = 0;
+        }
+        if (x < hw) { x = hw; if (vx < 0) vx = 0; }
+        if (x > m.w - hw) { x = m.w - hw; if (vx > 0) vx = 0; }
+        // Y axis against blocks
+        y += vy * dt;
+        for (let bi = 0; bi < m.blocks.length; bi++) {
+          const bl = m.blocks[bi];
+          if (!navOverlapBox(x, y, bl, hw, hh)) continue;
+          if (vy > 0) {
+            if (bi === b.bi && vy > 40) {
+              if (x >= b.x0 + 2 && x <= b.x1 - 2) return { ok: true, t };
+              return { ok: false };
+            }
+            y = bl.y - hh; vy = 0;
+          } else if (vy < 0) {
+            y = bl.y + bl.h + hh; vy = 0;
+          }
+        }
+        if (m.water && y + hh > m.water.y + 6) return { ok: false };
+      }
+      return { ok: false };
+    }
+
+    // Drop off an open physical edge of a block (a cut span end under a block is a wall).
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i], A = m.blocks[a.bi];
+      const sides = [];
+      if (a.x0 <= A.x + EW / 2 + 2) sides.push(-1);
+      if (a.x1 >= A.x + A.w - EW / 2 - 2) sides.push(1);
+      if (!sides.length) continue;
+      for (let j = 0; j < nodes.length; j++) {
+        if (i === j) continue;
+        const b = nodes[j];
+        if (b.top <= a.top + 2) continue;
+        if (b.bi === a.bi) continue;
+        let found = null;
+        for (const side of sides) {
+          const edgeX = side < 0 ? A.x - EW / 2 : A.x + A.w + EW / 2;
+          const maxDX = MOVE_MAX * 2.6 + 160;
+          if (b.x1 < edgeX - maxDX || b.x0 > edgeX + maxDX) continue;
+          const lo = b.x0 + 6, hi = b.x1 - 6;
+          if (hi < lo) continue;
+          const cands = [clamp(edgeX + side * 170, lo, hi), clamp(edgeX, lo, hi), (lo + hi) / 2, lo, hi];
+          let best = null;
+          for (const tx of cands) {
+            const r = simDrop(A, side, tx, b);
+            if (!r.ok) continue;
+            const c = 0.35 + r.t * 1.1 + Math.abs(tx - edgeX) / (MOVE_MAX * 8);
+            if (!best || c < best.cost) best = { type: 'drop', side, landX: tx, exitX: edgeX, cost: c };
+          }
+          if (best) { found = best; break; }
+        }
+        if (found) addEdge(i, j, found);
+      }
+    }
+
+    // Jump pads: simulate launching from each side of the pad.
+    for (const pd of m.pads || []) {
+      const launches = [];
+      nodes.forEach((n, k) => {
+        if (Math.abs(n.top - pd.y) <= 14 && pd.x >= n.x0 - 46 && pd.x <= n.x1 + 46) launches.push(k);
+      });
+      for (const li of launches) {
+        for (const dir of [-1, 1]) {
+          const sx = pd.x - dir * 46;
+          if (sx < nodes[li].x0 - 2 || sx > nodes[li].x1 + 2) continue;
+          const r = navSimFlight(m, { x: sx, y: pd.y - EH / 2 - 2, vx: dir * MOVE_MAX, vy: -PAD_LAUNCH }, dir, 4);
+          if (r.res !== 'land' || r.t <= 0.15) continue;
+          const tj = nodeAt(r.bi, r.x, 22);
+          if (tj < 0 || tj === li) continue;
+          addEdge(li, tj, { type: 'pad', pad: pd, dir, sx, landX: navClampX(r.x, nodes[tj]), cost: 1.1 + r.t * 0.12 });
+        }
+      }
+    }
+
+    // Ziplines: ride to the low end and land where the exit velocity carries you.
+    for (const z of m.zips || []) {
+      const launches = [];
+      nodes.forEach((n, k) => {
+        const dx = z.x1 < n.x0 ? n.x0 - z.x1 : z.x1 > n.x1 ? z.x1 - n.x1 : 0;
+        const dy = n.top - z.y1;
+        if (dx <= 44 && dy >= 6 && dy <= 150) launches.push(k);
+      });
+      if (!launches.length) continue;
+      const r = navSimFlight(m, { x: z.x2, y: z.y2 + 18, vx: z.ux * ZIP_SPEED * 0.8, vy: z.uy * ZIP_SPEED * 0.8 }, 0, 4);
+      if (r.res !== 'land') continue;
+      const tj = nodeAt(r.bi, r.x, 22);
+      if (tj < 0) continue;
+      for (const li of launches) {
+        if (li !== tj) addEdge(li, tj, { type: 'zip', zip: z, landX: navClampX(r.x, nodes[tj]), cost: 1.2 + z.len / 3500 });
+      }
+    }
+
+    // Jetpack hops: climb above the target lip from a takeoff point outside its footprint.
+    for (let i = 0; i < nodes.length; i++) {
+      const a = nodes[i];
+      for (let j = 0; j < nodes.length; j++) {
+        if (i === j) continue;
+        const b = nodes[j];
+        const left = clamp(b.rawX0 - 30, a.x0, a.x1);
+        const right = clamp(b.rawX1 + 30, a.x0, a.x1);
+        const leftOk = left < b.rawX0 - 22 || left > b.rawX1 + 22;
+        const rightOk = right < b.rawX0 - 22 || right > b.rawX1 + 22;
+        if (!leftOk && !rightOk) continue;
+        let takeoffX;
+        if (leftOk && rightOk) takeoffX = Math.abs(left - (b.x0 + b.x1) / 2) <= Math.abs(right - (b.x0 + b.x1) / 2) ? left : right;
+        else takeoffX = leftOk ? left : right;
+        let landX;
+        if (takeoffX < b.x0 - 4) landX = b.x0 + 8;
+        else if (takeoffX > b.x1 + 4) landX = b.x1 - 8;
+        else landX = (b.x0 + b.x1) / 2;
+        landX = navClampX(landX, b);
+        const dxc = Math.abs(landX - takeoffX);
+        if (dxc > 1300) continue;
+        const rise = a.top - b.top;
+        if (dxc < 25 && rise > -20 && rise < 25) continue;
+        const xlo = Math.min(takeoffX, landX) - 24, xhi = Math.max(takeoffX, landX) + 24;
+        const floorY = Math.min(a.top, b.top);
+        let blocked = false;
+        for (let k = 0; k < m.blocks.length; k++) {
+          if (k === a.bi || k === b.bi) continue;
+          const B = m.blocks[k];
+          if (B.x + B.w <= xlo || B.x >= xhi) continue;
+          // Only count blocks that actually reach into the flight band (from the floor
+          // up to the fighter's head). A platform far above the hop does not block it.
+          if (B.y < floorY + 10 && B.y + B.h > floorY - (EH + 16)) { blocked = true; break; }
+        }
+        if (blocked) continue;
+        let fuelTime;
+        if (rise >= 0) {
+          const climbH = rise + 55;
+          const tClimb = 0.18 + Math.max(0, climbH - 38) / 420;
+          const covered = MOVE_MAX * (tClimb + 0.22) * 0.9;
+          fuelTime = tClimb + Math.max(0, dxc - covered) / MOVE_MAX * 1.25 + 0.1;
+        } else {
+          const drop = -rise;
+          const tNeed = dxc / MOVE_MAX + 0.12;
+          const tNat = Math.sqrt(2 * (drop + 45) / GRAVITY);
+          fuelTime = Math.max(0, tNeed - tNat) * 1.35 + 0.15;
+        }
+        const fuelEst = 34 * fuelTime + 5;
+        if (fuelEst > 90) continue;
+        addEdge(i, j, { type: 'jet', takeoffX, landX, rise, fuelEst,
+          cost: Math.max(0.4, fuelTime * 1.15 + (dxc / MOVE_MAX) * 0.3) + 0.3 });
+      }
+    }
+    return { nodes };
+  }
+
+  function edgeCost(e, b) {
+    let c = e.cost;
+    if (e.type === 'pad' && b) {
+      const side = b.x <= e.pad.x ? 1 : -1;
+      if (e.dir !== side) c += 12;
+    }
+    if (e.type === 'jet' && b && e.fuelEst > b.fuel + 3) c += 1.2;
+    if (b && b.banT > 0 && b.banNode === e.to) c += 30;
+    return c;
+  }
+
+  function findEdge(i, j, b) {
+    if (!NAV || i < 0 || i >= NAV.nodes.length) return null;
+    let best = null, bc = Infinity;
+    for (const e of NAV.nodes[i].edges) {
+      if (e.to !== j) continue;
+      const c = edgeCost(e, b);
+      if (c < bc) { bc = c; best = e; }
+    }
+    return best;
+  }
+
+  function navPathTo(from, to, b) {
+    if (!NAV || from < 0 || to < 0) return null;
+    const nodes = NAV.nodes;
+    if (from === to) return [from];
+    const dist = new Array(nodes.length).fill(Infinity);
+    const prev = new Array(nodes.length).fill(-1);
+    const done = new Array(nodes.length).fill(false);
+    dist[from] = 0;
+    for (;;) {
+      let u = -1, best = Infinity;
+      for (let i = 0; i < nodes.length; i++) if (!done[i] && dist[i] < best) { best = dist[i]; u = i; }
+      if (u < 0 || u === to) break;
+      done[u] = true;
+      for (const e of nodes[u].edges) {
+        const nd = dist[u] + edgeCost(e, b);
+        if (nd < dist[e.to]) { dist[e.to] = nd; prev[e.to] = u; }
+      }
+    }
+    if (!isFinite(dist[to])) return null;
+    const out = [];
+    for (let k = to; k >= 0; k = prev[k]) { out.push(k); if (k === from) break; }
+    if (out[out.length - 1] !== from) return null;
+    out.reverse();
+    return out;
+  }
+
+  // Node the fighter is standing on (or the support just below a low prop).
+  function nodeAtFighter(f) {
+    if (!NAV) return -1;
+    const nodes = NAV.nodes, feet = f.y + f.h / 2, x = f.x;
+    let best = -1, bestScore = Infinity;
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      const dx = x < n.x0 ? n.x0 - x : x > n.x1 ? x - n.x1 : 0;
+      if (dx > 26) continue;
+      const dy = n.top - feet;
+      if (dy < -10 || dy > 230) continue;
+      let score;
+      if (dy <= 8) score = Math.abs(dy) * 2 + dx * 1.5;
+      else score = 40 + Math.abs(dy) * 0.06 + dx;
+      if (score < bestScore) { bestScore = score; best = k; }
+    }
+    return best;
+  }
+
+  function destNodeFor(x, y) {
+    if (!NAV) return -1;
+    const nodes = NAV.nodes;
+    let best = -1, bestScore = Infinity;
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      const dx = x < n.x0 ? n.x0 - x : x > n.x1 ? x - n.x1 : 0;
+      const dy = Math.abs(n.top - (y + EH / 2));
+      if (dx > 90 || dy > 190) continue;
+      const score = dy * 1.6 + dx;
+      if (score < bestScore) { bestScore = score; best = k; }
+    }
+    return best;
+  }
+
+  // Like destNodeFor, but never fails: if an enemy/loot is high in the air or over a
+  // gap, head for the platform closest to it so the bot keeps hunting instead of idling.
+  function goalNodeFor(x, y) {
+    const n = destNodeFor(x, y);
+    if (n >= 0 || !NAV) return n;
+    const nodes = NAV.nodes, ty = y + EH / 2;
+    let best = -1, bestScore = Infinity;
+    for (let k = 0; k < nodes.length; k++) {
+      const nd = nodes[k];
+      const dx = x < nd.x0 ? nd.x0 - x : x > nd.x1 ? x - nd.x1 : 0;
+      const dy = Math.abs(nd.top - ty);
+      const score = dx + dy * 0.2;
+      if (score < bestScore) { bestScore = score; best = k; }
+    }
+    return best;
+  }
+
+  function nearestLandingNode(f) {
+    if (!NAV) return -1;
+    const nodes = NAV.nodes, feet = f.y + f.h / 2;
+    let best = -1, bestScore = Infinity;
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      const dx = f.x < n.x0 ? n.x0 - f.x : f.x > n.x1 ? f.x - n.x1 : 0;
+      const below = n.top - feet;
+      if (below < -30) continue;
+      const score = dx + Math.max(0, below) * 0.45 + (below < 0 ? -below * 6 : 0);
+      if (score < bestScore) { bestScore = score; best = k; }
+    }
+    return best;
+  }
+
+  function pickLoot(b) {
+    let best = null, bestScore = Infinity;
+    const consider = (type, obj, weight, maxD) => {
+      const d = Math.hypot(obj.x - b.x, obj.y - b.y);
+      if (d > maxD) return;
+      const score = d * weight;
+      if (score < bestScore) { bestScore = score; best = { type, x: obj.x, y: obj.y, ref: obj }; }
+    };
+    if (b.hp < 68) for (const k of state.kits) if (k.active) consider('kit', k, 0.75, 1500);
+    const special = b.slots[1];
+    const onGulel = !special || !special.key || (special.mag <= 0 && special.reserve <= 0);
+    if (onGulel) for (const pk of state.pickups) if (pk.active) consider('pickup', pk, 1.0, 1400);
+    if (b.fuel < 46) for (const fp of state.fuels) if (fp.active) consider('fuel', fp, 0.9, 1300);
+    return best;
+  }
+
+  function lootValid(b, loot) {
+    if (!loot || !loot.ref || !loot.ref.active) return false;
+    if (loot.type === 'kit' && b.hp >= b.maxHp) return false;
+    if (loot.type === 'fuel' && b.fuel >= FUEL_MAX - 2) return false;
+    return true;
+  }
+
+  // Flight controller for drop / hop / jet / pad / zip moves. Returns [move, wantJet].
+  function botFlyControl(b, dt) {
+    const f = b.fly;
+    if (!f) return [0, false];
+    f.t += dt;
+    const nodes = NAV.nodes;
+    const feet = b.y + EH / 2;
+    // Landed after an air phase?
+    if (b.grounded && f.airborne && f.t > 0.05) {
+      const cn = nodeAtFighter(b);
+      b.fly = null;
+      if (f.type === 'hop') return [0, false];
+      if (f.type === 'drop' && cn === f.to) { b.navPath = [cn]; b.repathT = 0; return [0, false]; }
+      const pi = cn >= 0 && b.navPath ? b.navPath.indexOf(cn) : -1;
+      if (pi > 0) { b.navPath = b.navPath.slice(pi); b.repathT = 0.2; }
+      else {
+        b.navPath = null;
+        b.repathT = 0;
+        if (f.to != null && cn !== f.to) { b.banNode = f.to; b.banT = 2.5; }
+      }
+      return [0, false];
+    }
+    if (!b.grounded) f.airborne = true;
+    let move = 0, wantJet = false;
+
+    if (f.type === 'drop') {
+      if (!f.airborne) {
+        // Walk to the open block edge before stepping off.
+        const dxE = (f.exitX != null ? f.exitX : f.landX) - b.x;
+        move = Math.abs(dxE) > 4 ? Math.sign(dxE) : (f.side || Math.sign(f.landX - b.x) || 1);
+        if (f.t > 3.2) { b.fly = null; b.navPath = null; b.repathT = 0.2; }
+        return [move, false];
+      }
+      const dx = f.landX - b.x;
+      if (Math.abs(dx) > 7) move = Math.sign(dx);
+      if (b.fuel > 6) {
+        const drop = feet - f.landTop;
+        if (drop > 0) {
+          const tRem = Math.abs(dx) / MOVE_MAX;
+          const tFall = Math.sqrt(2 * drop / GRAVITY);
+          if (tRem > tFall * 0.92 && b.vy > 120) wantJet = true;
+        }
+      }
+      if (f.t > 3.4) { b.fly = null; b.navPath = null; b.repathT = 0.2; }
+      return [move, wantJet];
+    }
+
+    if (f.type === 'hop') {
+      move = f.dir;
+      // Keep the jet on until we are clearly above the low prop (60-90 px tall),
+      // otherwise the bot bounces off the prop's side forever.
+      wantJet = b.fuel > 2 && f.t < 0.55 && (f.t < 0.06 || b.vy > -300);
+      if (f.t > 1.4) { b.fly = null; b.navPath = null; }
+      return [move, wantJet];
+    }
+
+    if (f.type === 'jet') {
+      const target = nodes[f.to];
+      if (f.phase === 'takeoff') {
+        if (b.grounded) {
+          const tx = f.takeoffX - b.x;
+          if (Math.abs(tx) > 7) return [Math.sign(tx), false];
+          f.phase = 'fly';
+        } else f.phase = 'fly';
+      }
+      const dx = f.landX - b.x;
+      const adx = Math.abs(dx);
+      move = adx > 5 ? Math.sign(dx) : 0;
+      if (f.rise > 0) {
+        const clearance = target.top - 12;
+        if (feet > clearance) {
+          // climbing: pulse the jet to keep rising fast along the wall
+          wantJet = b.fuel > 0 && b.vy > -300;
+        } else {
+          // above the lip: coast over and settle
+          wantJet = b.fuel > 0 && feet > target.top - 6 && adx > 12 && b.vy > 40;
+        }
+      } else {
+        const drop = feet - target.top;
+        if (drop < -4) wantJet = b.fuel > 0;
+        else if (b.fuel > 0) {
+          const tRem = adx / MOVE_MAX;
+          const tFall = Math.sqrt(2 * (drop + 6) / GRAVITY);
+          if (tRem > tFall * 0.82 && (b.vy > -120 || adx < 60)) wantJet = true;
+          if (b.vy > 620 && adx > 30) wantJet = true;
+        }
+      }
+      if (map.water && feet > map.water.y - 80 && b.fuel > 0) wantJet = true;
+      if (f.t > 5.5) { b.fly = null; b.navPath = null; b.repathT = 0; b.banNode = f.to; b.banT = 2; }
+      return [move, wantJet];
+    }
+
+    if (f.type === 'pad') {
+      const pd = f.pad, dir = f.dir;
+      if (!f.airborne) {
+        if ((b.x - pd.x) * dir > 6) { b.fly = null; b.navPath = null; b.repathT = 0; return [0, false]; }
+        if (b.vy < -500) f.airborne = true;
+        if (f.t > 4) { b.fly = null; b.navPath = null; b.repathT = 0; }
+        return [dir, false];
+      }
+      if (f.t > 5) { b.fly = null; b.navPath = null; b.repathT = 0; }
+      return [dir, false];
+    }
+
+    if (f.type === 'zip') {
+      const z = f.zip;
+      if (b.zip) {
+        if (b.zip.z !== z) f.wrongZip = true;
+        f.onZip = true;
+        f.airborne = true;
+        return [0, false];
+      }
+      if (f.onZip) {
+        f.onZip = false;
+        const dx = f.landX - b.x;
+        move = Math.abs(dx) > 8 ? Math.sign(dx) : 0;
+        if (map.water && feet > map.water.y - 80 && b.fuel > 0) wantJet = true;
+        if (f.t > 7) { b.fly = null; b.navPath = null; b.repathT = 0; }
+        return [move, wantJet];
+      }
+      if (f.wrongZip) { b.fly = null; b.navPath = null; b.repathT = 0; return [0, false]; }
+      const ax = Math.max(f.fromX0 + 2, Math.min(f.fromX1 - 2, z.x1));
+      const dx = ax - b.x;
+      if (b.grounded && Math.abs(dx) > 14) return [Math.sign(dx), false];
+      if (b.grounded) return [0, true]; // hop straight up under the rope end
+      const targetCy = z.y1 + 18;
+      const ex = z.x1 - b.x;
+      move = Math.abs(ex) > 10 ? Math.sign(ex) : 0;
+      // Below the rope: jet up. In the grab window: release so the rope catches us.
+      if (b.y > targetCy + 20) wantJet = b.fuel > 0 && b.vy > -160;
+      else wantJet = false;
+      if (f.t > 5) { b.fly = null; b.navPath = null; b.repathT = 0; b.banNode = f.to; b.banT = 1.5; }
+      return [move, wantJet];
+    }
+
+    b.fly = null;
+    return [0, false];
   }
 
   // ---------- Bot update ----------
@@ -801,51 +1779,215 @@
     }
     b.shootTimer -= dt;
     b.nadeTimer -= dt;
+    if (b.repathT > 0) b.repathT -= dt;
+    if (b.lootT > 0) b.lootT -= dt;
+    if (b.banT > 0) b.banT -= dt;
+    if (b.strafeT > 0) b.strafeT -= dt;
+    b.navWait = false;
 
-    let target = null, best = Infinity;
+    // A bot holding an empty special slot switches to its infinite gulel; if it has a
+    // loaded special weapon sitting in slot 2, use it.
+    if (b.idx === 0 && b.slots[1] && b.slots[1].key && (b.slots[1].mag > 0 || b.slots[1].reserve > 0)) switchWeapon(b, 1);
+
+    // ---- choose target ----
+    let target = null, best = Infinity, visibleTarget = null, visDist = Infinity;
     for (const f of state.fighters) {
       if (f === b || f.dead) continue;
       const d = Math.hypot(f.x - b.x, f.y - b.y);
       if (d < best) { best = d; target = f; }
+      if (d < 900 && !lineBlocked(b.x, b.y - 8, f.x, f.y - 8) && d < visDist) { visDist = d; visibleTarget = f; }
     }
+    const def = curDef(b);
+    const kind = def ? def.kind : 'pistol';
+    const visRange = kind === 'sniper' || kind === 'bansh' ? 920 : kind === 'shotgun' ? 420 : kind === 'rocket' || kind === 'potka' ? 600 : kind === 'flame' ? 300 : 600;
+    const pref = kind === 'shotgun' || kind === 'flame' ? 110 : kind === 'sniper' || kind === 'bansh' ? 540 : kind === 'rocket' || kind === 'potka' ? 330 : 260;
+    const enemyVisible = !!visibleTarget && visDist < visRange;
+    const foe = enemyVisible ? visibleTarget : target;
+    const foeDist = enemyVisible ? visDist : best;
 
     let move = 0, wantJet = false;
-    if (target) {
-      const def = curDef(b);
-      const dx = target.x - b.x, dy = target.y - b.y;
-      const adx = Math.abs(dx);
-      const aimTarget = Math.atan2(target.y - b.y, dx);
+
+    // Timed reload when the magazine is nearly empty.
+    const curS = curSlot(b);
+    if (curS && curS.key && b.reloadT <= 0 && b.cooldown <= 0 && curS.reserve > 0 && curS.reserve !== Infinity) {
+      const cd = WEAPONS[curS.key];
+      if (cd && curS.mag <= Math.ceil(cd.mag * 0.12)) startReload(b);
+    }
+
+    if (b.zip && !(b.fly && b.fly.type === 'zip')) {
+      // Caught a rope mid-flight or while falling: ride it out, then re-plan.
+      b.fly = null; b.navPath = null; b.repathT = 0;
+    }
+
+    if (b.unstickT > 0) {
+      b.unstickT -= dt;
+      move = b.unstickDir || (Math.random() < 0.5 ? -1 : 1);
+      wantJet = b.fuel > 3;
+    } else if (b.zip) {
+      move = 0; wantJet = false; // zipline physics carries the bot
+    } else if (b.fly) {
+      const r = botFlyControl(b, dt);
+      move = r[0]; wantJet = r[1];
+    } else if (b.grounded) {
+      const cn = nodeAtFighter(b);
+      if (cn >= 0) {
+        b.navNode = cn;
+        if (b.navPath) {
+          const pi = b.navPath.indexOf(cn);
+          if (pi > 0) b.navPath = b.navPath.slice(pi);
+          else if (pi < 0) b.navPath = null;
+        }
+        // Heal / weapon / fuel when needed, otherwise hunt the enemy.
+        if (b.lootT <= 0) { b.lootGoal = pickLoot(b); b.lootT = 0.55; }
+        let loot = b.lootGoal;
+        if (loot && !lootValid(b, loot)) { loot = null; b.lootGoal = null; b.lootT = 0; }
+        if (loot && enemyVisible && visDist < 240) loot = null;
+
+        let goal = null;
+        if (loot) {
+          goal = { x: loot.x, y: loot.y, node: goalNodeFor(loot.x, loot.y), kind: 'loot' };
+        } else if (foe) {
+          const tn0 = nodeAtFighter(foe);
+          goal = { x: foe.x, y: foe.y, node: tn0 >= 0 ? tn0 : goalNodeFor(foe.x, foe.y), kind: 'fight' };
+        }
+
+        const node = NAV.nodes[cn];
+        if (goal && goal.node >= 0 && goal.node === cn) {
+          // Already on the right platform: local movement only.
+          b.navPath = [cn];
+          if (goal.kind === 'loot') {
+            const tx = clamp(goal.x, node.x0 + 4, node.x1 - 4);
+            if (Math.abs(tx - b.x) > 8) move = Math.sign(tx - b.x);
+          } else if (foe) {
+            const dx = foe.x - b.x, adx = Math.abs(dx);
+            if (enemyVisible) {
+              let want = 0;
+              if (adx > pref + 70) want = Math.sign(dx);
+              else if (adx < pref - 80) want = -Math.sign(dx);
+              else {
+                if (b.strafeT <= 0) { b.strafeDir = Math.random() < 0.5 ? -1 : 1; b.strafeT = 0.4 + Math.random() * 0.6; }
+                want = b.strafeDir;
+              }
+              const tx = clamp(b.x + want * 46, node.x0 + 4, node.x1 - 4);
+              if (Math.abs(tx - b.x) > 4) move = Math.sign(tx - b.x);
+            } else {
+              // Same platform but something blocks the shot: walk closer and hop over props.
+              const tx = clamp(foe.x, node.x0 + 4, node.x1 - 4);
+              if (Math.abs(tx - b.x) > 16) move = Math.sign(tx - b.x);
+              else if (adx > 8) move = Math.sign(dx);
+            }
+          }
+        } else if (goal && goal.node >= 0) {
+          // Plan a route over the platform graph.
+          if (!b.navPath || b.repathT <= 0 || b.navGoalNode !== goal.node || b.navPath[0] !== cn || b.navPath[b.navPath.length - 1] !== goal.node) {
+            b.navPath = navPathTo(cn, goal.node, b);
+            b.navGoalNode = goal.node;
+            b.repathT = 0.7 + Math.random() * 0.5;
+          }
+          if (b.navPath && b.navPath.length > 1) {
+            const ni = b.navPath[1];
+            const e = findEdge(cn, ni, b);
+            if (!e) { b.navPath = null; b.repathT = 0; }
+            else if (e.type === 'walk') {
+              if (Math.abs(e.landX - b.x) > 7) move = Math.sign(e.landX - b.x);
+            } else if (e.type === 'drop') {
+              b.fly = { type: 'drop', to: ni, side: e.side, exitX: e.exitX, landX: e.landX, landTop: NAV.nodes[ni].top, t: 0, airborne: false };
+            } else if (e.type === 'jet') {
+              const need = e.fuelEst * 0.92 + 4;
+              if (b.fuel < need) {
+                if (!(enemyVisible && visDist < visRange)) {
+                  // Wait on the platform for the jetpack to refill, then re-plan.
+                  b.navWait = true;
+                  b.navPath = null;
+                  b.repathT = 0;
+                }
+              } else {
+                b.fly = { type: 'jet', to: ni, takeoffX: e.takeoffX, landX: e.landX, rise: e.rise, phase: 'takeoff', t: 0, airborne: false };
+              }
+            } else if (e.type === 'pad') {
+              b.fly = { type: 'pad', to: ni, pad: e.pad, dir: e.dir, landX: e.landX, t: 0, airborne: false };
+            } else if (e.type === 'zip') {
+              b.fly = { type: 'zip', to: ni, zip: e.zip, landX: e.landX, fromX0: node.x0, fromX1: node.x1, t: 0, airborne: false, onZip: false, wrongZip: false };
+            }
+          }
+        }
+        // Low props (tea stall, rickshaw) block walking: hop over them.
+        if (!b.fly && b.grounded && move !== 0 && b.blockedX === move && b.fuel > 3) {
+          b.fly = { type: 'hop', dir: move, t: 0, airborne: false };
+        }
+        if (b.fly) {
+          const r = botFlyControl(b, dt);
+          move = r[0]; wantJet = r[1];
+        }
+      }
+    } else {
+      // Airborne with no flight plan (knocked off, fell): steer to the nearest platform.
+      b.navPath = null;
+      if (!b.zip) {
+        const k = nearestLandingNode(b);
+        if (k >= 0) {
+          const n = NAV.nodes[k];
+          const tx = clamp(b.x, n.x0 + 8, n.x1 - 8);
+          const dx = tx - b.x;
+          if (Math.abs(dx) > 10) move = Math.sign(dx);
+          const feet = b.y + EH / 2;
+          const drop = feet - n.top;
+          if (b.fuel > 4) {
+            if (drop < -8) wantJet = true;
+            else {
+              const tRem = Math.abs(dx) / MOVE_MAX;
+              const tFall = Math.sqrt(2 * Math.max(1, drop) / GRAVITY);
+              if (tRem > tFall * 0.8 || b.vy > 560) wantJet = true;
+            }
+          }
+        }
+        if (map.water && b.y + EH / 2 > map.water.y - 80 && b.fuel > 0) wantJet = true;
+      }
+    }
+
+    // ---- aim, shoot, melee, grenades ----
+    if (foe) {
+      const dx = foe.x - b.x, dy = foe.y - b.y;
+      const aimTarget = Math.atan2(dy, dx);
       let diff = aimTarget - b.aim;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      b.aim += diff * Math.min(1, 9 * dt);
-
-      const kind = def ? def.kind : 'pistol';
-      const pref = kind === 'shotgun' ? 110 : kind === 'sniper' ? 420 : 250;
-      if (adx > pref + 40) move = Math.sign(dx);
-      else if (adx < pref - 40) move = -Math.sign(dx);
-
-      if (dy < -60 && b.fuel > 5) wantJet = true;
-      if (b.blockedX !== 0 && move !== 0 && b.blockedX === move && b.fuel > 5) wantJet = true;
-
-      const visible = best < 760 && !lineBlocked(b.x, b.y - 8, target.x, target.y - 8);
-      if (best < 64 && b.meleeCd <= 0) {
+      b.aim += diff * Math.min(1, 8 * dt);
+      const vis = enemyVisible;
+      if (b.focus !== foe) { b.focus = foe; b.seenT = 0; }
+      b.seenT = vis ? b.seenT + dt : 0;
+      if (foeDist < 64 && b.meleeCd <= 0) {
         b.aim = aimTarget;
         melee(b);
-      } else if (visible && b.shootTimer <= 0 && b.cooldown <= 0 && b.reloadT <= 0) {
-        const err = kind === 'sniper' ? 0.03 : 0.09;
+      } else if (vis && b.seenT >= BOT_REACT && b.shootTimer <= 0 && b.cooldown <= 0 && b.reloadT <= 0) {
+        const err = kind === 'sniper' || kind === 'bansh' ? BOT_SNIPE_ERR : kind === 'flame' ? 0.24 : BOT_AIM_ERR;
         b.aim = aimTarget + (Math.random() - 0.5) * 2 * err;
         fire(b);
-        b.shootTimer = 0.25 + Math.random() * 0.45;
+        b.shootTimer = BOT_SHOT_MIN + Math.random() * (BOT_SHOT_MAX - BOT_SHOT_MIN);
       }
-      if (b.grenades > 0 && b.nadeTimer <= 0 && best > 160 && best < 520 && !visible) {
-        b.aim = Math.atan2((target.y - 20) - (b.y - 8), dx);
+      if (b.grenades > 0 && b.nadeTimer <= 0 && foeDist > 170 && foeDist < 560 && !vis) {
+        b.aim = Math.atan2((foe.y - 20) - (b.y - 8), dx);
         throwGrenade(b);
         b.nadeTimer = 5 + Math.random() * 4;
       }
     }
 
     stepFighter(b, move, wantJet, dt);
+
+    // ---- stuck detection / auto-unstick ----
+    b.chk += dt;
+    if (b.chk >= 0.45) {
+      const moved = Math.hypot(b.x - b.lastX, b.y - b.lastY);
+      if (!b.navWait && (move !== 0 || wantJet) && moved < 9 && b.unstickT <= 0) b.stuckT += b.chk;
+      else b.stuckT = 0;
+      b.lastX = b.x; b.lastY = b.y; b.chk = 0;
+      if (b.stuckT >= 1.2) {
+        b.stuckT = 0;
+        b.unstickT = 0.42;
+        b.unstickDir = move !== 0 ? -move : (Math.random() < 0.5 ? -1 : 1);
+        b.fly = null; b.navPath = null; b.repathT = 0;
+      }
+    }
   }
 
   // ---------- Projectiles ----------
@@ -854,8 +1996,12 @@
     for (let i = arr.length - 1; i >= 0; i--) {
       const b = arr[i];
       b.life -= dt;
+      const booms = b.kind === 'rocket' || b.kind === 'potka';
+      const boomKind = b.wkey || (b.kind === 'potka' ? 'potka' : 'bajrapat');
+      const boomR = b.boomR || (b.kind === 'rocket' ? 170 : 108);
+      const boomD = b.boomDmg || (b.kind === 'rocket' ? 70 : 46);
       if (b.life <= 0) {
-        if (b.kind === 'rocket') explode(b.x, b.y, b.owner);
+        if (booms) explode(b.x, b.y, b.owner, boomR, boomD, boomKind);
         arr.splice(i, 1);
         continue;
       }
@@ -867,12 +2013,12 @@
         b.x += b.vx * sdt;
         b.y += b.vy * sdt;
         if (b.x < 0 || b.x > WORLD.w || b.y < -400 || b.y > WORLD.h + 200) {
-          if (b.kind === 'rocket') explode(b.x, b.y, b.owner);
+          if (booms) explode(b.x, b.y, b.owner, boomR, boomD, boomKind);
           dead = true;
           break;
         }
         if (map.water && b.y > map.water.y + 4) {
-          if (b.kind === 'rocket') explode(b.x, b.y, b.owner);
+          if (booms) explode(b.x, b.y, b.owner, boomR, boomD, boomKind);
           else state.effects.push({ type: 'splash', x: b.x, y: map.water.y, t: 0, life: 0.35 });
           dead = true;
           break;
@@ -880,7 +2026,7 @@
         let hitBlock = false;
         for (const bl of map.blocks) {
           if (b.x > bl.x && b.x < bl.x + bl.w && b.y > bl.y && b.y < bl.y + bl.h) {
-            if (b.kind === 'rocket') explode(b.x, b.y, b.owner);
+            if (booms) explode(b.x, b.y, b.owner, boomR, boomD, boomKind);
             else state.effects.push({ type: 'spark', x: b.x, y: b.y, color: b.color, t: 0, life: 0.12 });
             hitBlock = true;
             break;
@@ -890,10 +2036,14 @@
         for (const f of state.fighters) {
           if (f === b.owner || f.dead) continue;
           if (b.x > f.x - f.w / 2 && b.x < f.x + f.w / 2 && b.y > f.y - f.h / 2 && b.y < f.y + f.h / 2) {
-            if (b.kind === 'rocket') explode(b.x, b.y, b.owner);
+            if (booms) explode(b.x, b.y, b.owner, boomR, boomD, boomKind);
             else {
-              damage(f, b.dmg, b.owner, b.kind);
+              damage(f, b.dmg, b.owner, b.wkey || b.kind);
               state.effects.push({ type: 'spark', x: b.x, y: b.y, color: '#ffd166', t: 0, life: 0.12 });
+              if (b.owner && b.owner.isPlayer) {
+                state.hitmark = { x: b.x, y: b.y, t: 0.2, kill: f.dead };
+                Sound.play('hitmark');
+              }
             }
             dead = true;
             break;
@@ -911,22 +2061,31 @@
       g.fuse -= dt;
       g.spin += dt * 9;
       if (g.fuse <= 0) {
-        explode(g.x, g.y, g.owner, 185, 95, 'bomaa');
+        if (g.type === 'paad') {
+          spawnGas(g.x, g.y, g.owner);
+        } else {
+          const gd = GRENADES[g.type] || GRENADES.bomaa;
+          explode(g.x, g.y, g.owner, gd.radius || 185, gd.dmg || 95, 'bomaa');
+        }
         arr.splice(i, 1);
         continue;
       }
       g.vy += 1500 * dt;
-      const nx = g.x + g.vx * dt;
-      if (pointInBlock(nx, g.y)) g.vx *= -0.45;
-      else g.x = nx;
-      const ny = g.y + g.vy * dt;
-      if (pointInBlock(g.x, ny)) {
-        if (g.vy > 0) g.vy *= -0.38;
-        else g.vy = 0;
-        g.vx *= 0.7;
-        if (Math.abs(g.vy) < 30) g.vy = 0;
-      } else {
-        g.y = ny;
+      // Two small substeps so the grenade does not tunnel through thin platforms.
+      const sdt = dt / 2;
+      for (let s = 0; s < 2; s++) {
+        const nx = g.x + g.vx * sdt;
+        if (pointInBlock(nx, g.y)) g.vx *= -0.45;
+        else g.x = nx;
+        const ny = g.y + g.vy * sdt;
+        if (pointInBlock(g.x, ny)) {
+          if (g.vy > 0) g.vy *= -0.38;
+          else g.vy = 0;
+          g.vx *= 0.7;
+          if (Math.abs(g.vy) < 30) g.vy = 0;
+        } else {
+          g.y = ny;
+        }
       }
       if (map.water && g.y > map.water.y + 8) {
         state.effects.push({ type: 'splash', x: g.x, y: map.water.y, t: 0, life: 0.4 });
@@ -935,9 +2094,44 @@
     }
   }
 
+  // পাদ (gas grenade): a lingering green cloud that hurts everyone inside it in ticks.
+  function spawnGas(x, y, owner) {
+    const gd = GRENADES.paad || { radius: 132, dmg: 14 };
+    if (!state.gasClouds) state.gasClouds = [];
+    state.gasClouds.push({
+      x, y, r0: 34, r: gd.radius || 132, maxR: gd.radius || 132,
+      life: 5.6, cloudT: 0, tick: 0.08, tickEvery: 0.3, dmg: gd.dmg || 14, owner,
+    });
+    Sound.play('gas');
+  }
+
+  function updateGas(dt) {
+    if (!state.gasClouds) return;
+    const arr = state.gasClouds;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const g = arr[i];
+      g.life -= dt;
+      g.cloudT += dt;
+      const grow = Math.min(1, g.cloudT / 0.5);
+      g.r = g.r0 + (g.maxR - g.r0) * (1 - (1 - grow) * (1 - grow));
+      g.tick -= dt;
+      if (g.tick <= 0) {
+        g.tick += g.tickEvery;
+        for (const f of state.fighters) {
+          if (f.dead) continue;
+          const dx = (f.x - g.x) / g.r, dy = (f.y - g.y) / (g.r * 0.85);
+          if (dx * dx + dy * dy > 1) continue;
+          damage(f, g.dmg, g.owner, 'paad');
+        }
+      }
+      if (g.life <= 0) arr.splice(i, 1);
+    }
+  }
+
   // ---------- Pickups, kits, effects, camera ----------
+  function nearPlayer(f) { return f.isPlayer || distToPlayer(f) < 700; }
+
   function updatePickups(dt) {
-    const p = state.player;
     for (const pk of state.pickups) {
       if (!pk.active) {
         pk.timer -= dt;
@@ -947,39 +2141,74 @@
         }
         continue;
       }
-      if (!p.dead &&
-          Math.abs(p.x - pk.x) < (p.w + pk.w) / 2 &&
-          Math.abs(p.y - pk.y) < (p.h + pk.h) / 2) {
+      for (const p of state.fighters) {
+        if (p.dead) continue;
+        if (Math.abs(p.x - pk.x) >= (p.w + pk.w) / 2 || Math.abs(p.y - pk.y) >= (p.h + pk.h) / 2) continue;
         const w = WEAPONS[pk.weapon];
+        if (!w) continue;
         p.slots[1] = { key: pk.weapon, mag: w.mag, reserve: w.reserve };
         p.idx = 1;
         p.reloadT = 0;
         p.cooldown = 0;
+        if (p.isPlayer) retargetZoom(p, false);
         pk.active = false;
         pk.timer = PICKUP_RESPAWN;
-        addFeed('পেলি ' + w.name + '!', w.color);
         state.effects.push({ type: 'flash', x: pk.x, y: pk.y, color: w.color, t: 0, life: 0.2 });
-        Sound.play('pickup');
+        if (p.isPlayer) {
+          addFeed('পেলি ' + w.name + '!', w.color);
+          Sound.play('pickup');
+        } else if (distToPlayer(p) < 700) {
+          Sound.play('pickup');
+        }
+        break;
       }
     }
   }
 
   function updateKits(dt) {
-    const p = state.player;
     for (const k of state.kits) {
       if (!k.active) {
         k.timer -= dt;
         if (k.timer <= 0) k.active = true;
         continue;
       }
-      if (!p.dead && p.hp < p.maxHp &&
-          Math.abs(p.x - k.x) < (p.w + 32) / 2 &&
-          Math.abs(p.y - k.y) < (p.h + 32) / 2) {
+      for (const p of state.fighters) {
+        if (p.dead || p.hp >= p.maxHp) continue;
+        if (Math.abs(p.x - k.x) >= (p.w + 32) / 2 || Math.abs(p.y - k.y) >= (p.h + 32) / 2) continue;
         p.hp = Math.min(p.maxHp, p.hp + 50);
         k.active = false;
         k.timer = KIT_RESPAWN;
-        addFeed('স্বাস্থ্য কিট! +50', '#0b8f6a');
-        Sound.play('pickup');
+        if (p.isPlayer) {
+          addFeed('স্বাস্থ্য কিট! +50', '#0b8f6a');
+          Sound.play('pickup');
+        } else if (distToPlayer(p) < 700) {
+          Sound.play('pickup');
+        }
+        break;
+      }
+    }
+  }
+
+  function updateFuels(dt) {
+    for (const fp of state.fuels) {
+      if (!fp.active) {
+        fp.timer -= dt;
+        if (fp.timer <= 0) fp.active = true;
+        continue;
+      }
+      for (const p of state.fighters) {
+        if (p.dead || p.fuel >= FUEL_MAX - 2) continue;
+        if (Math.abs(p.x - fp.x) >= (p.w + 40) / 2 || Math.abs(p.y - fp.y) >= (p.h + 40) / 2) continue;
+        p.fuel = FUEL_MAX;
+        fp.active = false;
+        fp.timer = 16;
+        if (p.isPlayer) {
+          addFeed('জ্বালানি ভরা!', '#f59e0b');
+          Sound.play('pickup');
+        } else if (distToPlayer(p) < 700) {
+          Sound.play('pickup');
+        }
+        break;
       }
     }
   }
@@ -1000,8 +2229,16 @@
   function updateCamera(dt) {
     const p = state.player;
     const cam = state.camera;
-    const tx = clamp(p.x - VIEW_W / 2, 0, WORLD.w - VIEW_W);
-    const ty = clamp(p.y - VIEW_H / 2 + 40, 0, WORLD.h - VIEW_H);
+    // Ease toward the render scale for the zoom level picked by the zoom button.
+    const level = state.zoomTarget != null ? state.zoomTarget : 4;
+    const zt = zoomScaleForLevel(level);
+    if (state.zoom == null) state.zoom = zt;
+    state.zoom += (zt - state.zoom) * Math.min(1, 12 * dt);
+    if (Math.abs(zt - state.zoom) < 0.0004) state.zoom = zt;
+    const z = clamp(state.zoom, 0.4, 2.6);
+    const vw = VIEW_W / z, vh = VIEW_H / z;
+    const tx = clamp(p.x - vw / 2, 0, Math.max(0, WORLD.w - vw));
+    const ty = clamp(p.y - vh / 2 + 40, 0, Math.max(0, WORLD.h - vh));
     const k = Math.min(1, 7 * dt);
     cam.x += (tx - cam.x) * k;
     cam.y += (ty - cam.y) * k;
@@ -1013,7 +2250,8 @@
     updateEffects(dt);
     state.shake = Math.max(0, state.shake - 55 * dt);
     for (const f of state.feed) f.t += dt;
-    state.feed = state.feed.filter((f) => f.t < 5);
+    state.feed = state.feed.filter((f) => f.t < 2.8);
+    if (state.hitmark) { state.hitmark.t -= dt; if (state.hitmark.t <= 0) state.hitmark = null; }
     for (const f of state.fighters) {
       if (f.bubble) { f.bubble.t += dt; if (f.bubble.t >= 1.5) f.bubble = null; }
       updateRig(f, dt, charById(f.charId));
@@ -1047,95 +2285,41 @@
       return;
     }
 
+    // Moving platforms (Sundarbans nouka): slide left and right.
+    for (const bl of map.blocks) {
+      if (!bl.move) continue;
+      const mv = bl.move;
+      const nx = mv.x0 + Math.sin(state.elapsed * mv.speed + mv.phase) * mv.range;
+      bl.dx = nx - bl.x; bl.x = nx;
+    }
+
     updatePlayer(state.player, dt);
     for (const f of state.fighters) if (!f.isPlayer) updateBot(f, dt);
     updateBullets(dt);
     updateGrenades(dt);
+    updateGas(dt);
     updatePickups(dt);
     updateKits(dt);
+    updateFuels(dt);
     updateCamera(dt);
   }
 
   // ---------- Rendering: background ----------
   function drawBackground(cx, cy) {
-    const bg = map.bg;
+    const z = clamp((state && state.zoom) || 1, 0.4, 2.6);
+    if (window.GULI_MAPART && window.GULI_MAPART.background) {
+      window.GULI_MAPART.background(ctx, map, cx, cy, VIEW_W / z, VIEW_H / z, state ? state.elapsed : 0);
+      return;
+    }
+    const stops = (map.bg && map.bg.stops) || ['#1d355f', '#4f7aa6', '#a8c9e0'];
     const sky = ctx.createLinearGradient(0, 0, 0, VIEW_H);
-    bg.stops.forEach((c, i) => sky.addColorStop(i / (bg.stops.length - 1), c));
+    stops.forEach((c, i) => sky.addColorStop(i / Math.max(1, stops.length - 1), c));
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-
-    // Sun / glow
-    if (bg.sun) {
-      const sunX = VIEW_W * bg.sun[0] - cx * 0.06, sunY = VIEW_H * bg.sun[1] - cy * 0.05;
-      const rr = bg.sun[2];
-      const g = ctx.createRadialGradient(sunX, sunY, rr * 0.08, sunX, sunY, rr);
-      g.addColorStop(0, 'rgba(255,245,205,0.95)');
-      g.addColorStop(0.35, 'rgba(255,205,120,0.7)');
-      g.addColorStop(1, 'rgba(255,170,90,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(sunX, sunY, rr, 0, Math.PI * 2); ctx.fill();
-    }
-
-    if (bg.skyline === 'city') {
-      const baseY = VIEW_H * 0.9 - cy * 0.12;
-      const offX = -cx * 0.25 - 100;
-      for (const b of SKYLINE) {
-        const bx = b.x + offX;
-        if (bx + b.w < 0 || bx > VIEW_W) continue;
-        ctx.fillStyle = '#3a2148';
-        ctx.fillRect(bx, baseY - b.h, b.w, b.h + 40);
-        ctx.fillStyle = 'rgba(255,205,120,0.5)';
-        for (const w of b.windows) ctx.fillRect(bx + w[0], baseY - b.h + w[1], 6, 8);
-      }
-    } else if (bg.skyline === 'trees') {
-      const baseY = VIEW_H * 0.88 - cy * 0.12;
-      const offX = -cx * 0.28 - 100;
-      for (const t of TREES) {
-        const tx = t.x + offX;
-        if (tx + t.r * 2 < 0 || tx - t.r * 2 > VIEW_W) continue;
-        ctx.fillStyle = '#134037';
-        ctx.fillRect(tx - 7, baseY - t.h * 0.6, 14, t.h * 0.6 + 60);
-        ctx.beginPath();
-        ctx.arc(tx, baseY - t.h * 0.62, t.r, 0, Math.PI * 2);
-        ctx.arc(tx - t.r * 0.7, baseY - t.h * 0.45, t.r * 0.75, 0, Math.PI * 2);
-        ctx.arc(tx + t.r * 0.7, baseY - t.h * 0.48, t.r * 0.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // Far river bank
-      const baseY = VIEW_H * 0.82 - cy * 0.1;
-      const offX = -cx * 0.2 - 100;
-      ctx.fillStyle = '#2a1f52';
-      ctx.fillRect(0, baseY, VIEW_W, VIEW_H - baseY);
-      for (const b of SKYLINE) {
-        const bx = b.x + offX;
-        if (bx + b.w < 0 || bx > VIEW_W) continue;
-        ctx.fillStyle = '#2a1f52';
-        ctx.fillRect(bx, baseY - b.h * 0.42, b.w, b.h * 0.42 + 4);
-        ctx.fillStyle = 'rgba(255,200,140,0.35)';
-        for (const w of b.windows) ctx.fillRect(bx + w[0], baseY - b.h * 0.42 + w[1] * 0.5, 5, 6);
-      }
-      // crane masts at the dock
-      ctx.strokeStyle = '#2a1f52';
-      ctx.lineWidth = 5;
-      for (let mx = 150 - cx * 0.3; mx < VIEW_W + 200; mx += 520) {
-        ctx.beginPath();
-        ctx.moveTo(mx, baseY + 4); ctx.lineTo(mx, baseY - 130);
-        ctx.lineTo(mx + 90, baseY - 130);
-        ctx.stroke();
-      }
-    }
-
-    if (bg.haze) {
-      const haze = ctx.createLinearGradient(0, VIEW_H * 0.45, 0, VIEW_H);
-      haze.addColorStop(0, 'rgba(255,255,255,0)');
-      haze.addColorStop(1, bg.haze);
-      ctx.fillStyle = haze;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    }
   }
 
   function drawWater() {
+    if (window.GULI_MAPART && map.water.top) { window.GULI_MAPART.water(ctx, map, WORLD, state ? state.elapsed : 0); return; }
     const y = map.water.y;
     const g = ctx.createLinearGradient(0, y - 20, 0, y + 260);
     g.addColorStop(0, '#16323b');
@@ -1244,6 +2428,7 @@
   }
 
   function drawBlock(bl) {
+    if (window.GULI_MAPART && window.GULI_MAPART.block(ctx, bl, state ? state.elapsed : 0)) return;
     const x = bl.x, y = bl.y, w = bl.w, h = bl.h;
 
     switch (bl.style) {
@@ -1384,6 +2569,10 @@
     }
   }
 
+  function drawSceneryBack() { if (window.GULI_MAPART) window.GULI_MAPART.sceneryBack(ctx, map, WORLD, state ? state.elapsed : 0); }
+  function drawSceneryFront() { if (window.GULI_MAPART) window.GULI_MAPART.sceneryFront(ctx, map, WORLD, state ? state.elapsed : 0); }
+  function drawMapGadgets() { if (window.GULI_MAPART) window.GULI_MAPART.gadgets(ctx, map, state ? state.elapsed : 0); }
+
   function drawWires() {
     if (!map.wires || !map.wires.length) return;
     ctx.strokeStyle = 'rgba(20,15,35,0.65)';
@@ -1396,26 +2585,264 @@
     }
   }
 
-  // ---------- Rendering: actors ----------
+  // ---------- Rendering: weapon skins, bomb icons, actors ----------
+  // One gun art per weapon: points right (+x), origin at the grip. Used in hand, pickups, HUD and kill feed.
+  function drawWeaponSkin(c, key, flash) {
+    if (!WEAPONS[key]) key = 'gulel';
+    const p = (WEAPONS[key] && WEAPONS[key].pal) || { body: '#d7e2dd', dark: '#5b6f6c', grip: '#3b4a48', accent: '#ffc93c' };
+    const ink = PAL.ink;
+    const B = flash ? '#ffffff' : p.body, D = flash ? '#ffffff' : p.dark, G = flash ? '#ffffff' : p.grip, A = flash ? '#ffffff' : p.accent;
+    const C = flash ? '#ffffff' : PAL.cream;
+    const box = (x, y, w, h, r, fill, lw) => { rrPath(c, x, y, w, h, r); fillStroke(c, fill, ink, lw == null ? 1.5 : lw); };
+    c.save();
+    c.lineJoin = 'round';
+    switch (key) {
+      case 'gulel':
+      default: {
+        // slingshot: wooden fork, rubber bands and red pouch
+        c.lineCap = 'round';
+        c.strokeStyle = ink; c.lineWidth = 6.6; c.beginPath(); c.moveTo(-7, 0); c.lineTo(4, 0); c.stroke();
+        c.strokeStyle = G; c.lineWidth = 3.8; c.beginPath(); c.moveTo(-7, 0); c.lineTo(4, 0); c.stroke();
+        for (const s of [-1, 1]) {
+          c.strokeStyle = ink; c.lineWidth = 5.4; c.beginPath(); c.moveTo(3, 0); c.quadraticCurveTo(9, s * 2, 11, s * 8.6); c.stroke();
+          c.strokeStyle = B; c.lineWidth = 3; c.beginPath(); c.moveTo(3, 0); c.quadraticCurveTo(9, s * 2, 11, s * 8.6); c.stroke();
+        }
+        c.strokeStyle = flash ? '#fff' : '#2f3640'; c.lineWidth = 1.8;
+        c.beginPath(); c.moveTo(11, -8.6); c.lineTo(1, -2.4); c.moveTo(11, 8.6); c.lineTo(1, 2.4); c.stroke();
+        rrPath(c, -4, -4.6, 7.4, 9.2, 3.2); fillStroke(c, A, ink, 1.4);
+        c.fillStyle = C; c.beginPath(); c.arc(0, 0, 2.4, 0, Math.PI * 2); c.fill();
+        break;
+      }
+      case 'guloti': {
+        // deshi single-shot pipe gun: long tan barrel, wood grip, red tape
+        box(-8, -5, 10, 9.6, 3, G, 1.5);
+        box(-9, -7.8, 24, 4.8, 2, B, 1.4);
+        box(11, -2.4, 18, 5.6, 2.4, D, 1.4);
+        box(14, -3.4, 4.4, 7.6, 1.4, A, 1.2);
+        box(25, -3, 4.4, 6.8, 1.4, D, 1.3);
+        c.fillStyle = C; c.beginPath(); c.arc(2, -1.6, 1.9, 0, Math.PI * 2); c.fill();
+        break;
+      }
+      case 'katta': {
+        // deshi pistol: metal slide, short muzzle, dark grip with yellow dot
+        box(-6.5, -4.5, 9.5, 12, 3, G, 1.5);
+        box(-5.5, -8.4, 24, 7.4, 2.4, B, 1.5);
+        box(15, -6.8, 10, 4.6, 1.6, D, 1.4);
+        box(23, -5.6, 5, 2.8, 1, D, 1.2);
+        c.fillStyle = A; c.beginPath(); c.arc(0, -4.6, 1.9, 0, Math.PI * 2); c.fill();
+        box(1, 2.6, 5, 3.4, 1.2, D, 1.2);
+        break;
+      }
+      case 'taktak': {
+        // blue SMG: receiver, magazine, stock, yellow band
+        box(-9.5, -4.8, 9, 6.4, 2.4, G, 1.5);
+        box(-2, -7, 21, 9.4, 3, B, 1.5);
+        box(18, -3.4, 13, 4.2, 1.8, D, 1.4);
+        box(3.5, 2, 6.4, 12, 2.2, D, 1.5);
+        box(0.6, -5.4, 3.8, 7.4, 1.2, A, 1.1);
+        box(26.5, -4, 4.6, 5.4, 1.4, D, 1.2);
+        break;
+      }
+      case 'bansh': {
+        // bamboo rifle: green tube with node rings, cream binding, thin muzzle
+        box(-9.5, -4.2, 12, 8.8, 3, G, 1.5);
+        box(-1, -5.4, 25, 6.8, 2.6, B, 1.5);
+        for (const nx of [5, 12, 19]) { c.fillStyle = D; c.fillRect(nx, -5.4, 2.3, 6.8); }
+        box(10, -6.2, 5, 8, 1.4, C, 1.2);
+        box(22, -3, 9, 3.4, 1.5, D, 1.3);
+        break;
+      }
+      case 'mashal': {
+        // flamethrower: red body, fuel tank, brass nozzle with flame
+        box(-7, -4.8, 8.5, 8.4, 2.4, G, 1.5);
+        box(-1, -7.2, 17, 9.8, 4.2, B, 1.5);
+        rrPath(c, 2, 2.4, 10, 7.4, 3); fillStroke(c, D, ink, 1.4);
+        box(14.5, -3.8, 10, 5.2, 2, A, 1.4);
+        box(23, -4.8, 5.4, 7.6, 2, D, 1.4);
+        c.fillStyle = flash ? '#fff' : '#ff7a18';
+        c.beginPath(); c.moveTo(28, -4.6); c.lineTo(35.5, 0); c.lineTo(28, 4.6); c.closePath(); c.fill();
+        c.strokeStyle = ink; c.lineWidth = 1.3; c.stroke();
+        c.fillStyle = flash ? '#fff' : '#ffe066';
+        c.beginPath(); c.moveTo(28.5, -2.2); c.lineTo(32.4, 0); c.lineTo(28.5, 2.2); c.closePath(); c.fill();
+        break;
+      }
+      case 'dhishum': {
+        // shotgun: wide double barrel, brown stock
+        box(-9.5, -1.6, 14.5, 9.8, 3.4, G, 1.5);
+        box(3, -7.8, 25, 6, 2.2, B, 1.5);
+        box(3, 0.2, 25, 5.6, 2.2, D, 1.4);
+        box(5, 4.4, 8, 4.6, 1.8, G, 1.4);
+        box(24.5, -7.8, 4.2, 13.6, 1.6, A, 1.3);
+        break;
+      }
+      case 'potka': {
+        // cracker launcher: pink tube, yellow bands, flared muzzle, white spark
+        box(-7.5, -4.8, 9.5, 8.8, 2.6, G, 1.5);
+        box(-1, -7.2, 23.5, 12.8, 4.6, B, 1.6);
+        box(4, -7.2, 4.2, 12.8, 1.4, A, 1.1);
+        box(13, -7.2, 4.2, 12.8, 1.4, A, 1.1);
+        box(21, -8.2, 6.4, 14.8, 2.6, D, 1.5);
+        c.fillStyle = C; c.beginPath(); c.arc(29.6, 0, 2.9, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = ink; c.lineWidth = 1.2; c.stroke();
+        break;
+      }
+      case 'nishana': {
+        // sniper rifle: long barrel, scope, stock, pink accent
+        box(-10.5, -3.6, 12.5, 9.4, 3.2, G, 1.5);
+        box(-2, -4.8, 25, 5.8, 2.4, B, 1.5);
+        box(18, -2.8, 11.5, 3.4, 1.5, D, 1.4);
+        box(24.5, -4, 4.6, 5.4, 1.4, A, 1.2);
+        box(3.5, -11, 13.5, 5.8, 2.5, D, 1.4);
+        c.fillStyle = flash ? '#fff' : '#bfe8ff'; c.beginPath(); c.arc(17, -8.1, 2.2, 0, Math.PI * 2); c.fill();
+        c.strokeStyle = ink; c.lineWidth = 1; c.beginPath(); c.arc(17, -8.1, 2.2, 0, Math.PI * 2); c.stroke();
+        c.fillStyle = ink; c.fillRect(6.6, -5.4, 2.4, 3); c.fillRect(12.6, -5.4, 2.4, 3);
+        break;
+      }
+      case 'bajrapat': {
+        // rocket launcher: olive tube, red warhead, dark grip
+        box(-11, -6.2, 29, 12.4, 4.2, G, 1.6);
+        box(-11, -6.2, 8.4, 12.4, 3.2, D, 1.4);
+        box(-4, 4.4, 7.4, 8.4, 2.6, G, 1.5);
+        box(-2.5, -4.2, 15, 8.4, 3.2, B, 1.4);
+        c.fillStyle = A; c.beginPath(); c.moveTo(15, -6.2); c.lineTo(30.5, 0); c.lineTo(15, 6.2); c.closePath(); c.fill();
+        c.strokeStyle = ink; c.lineWidth = 1.6; c.stroke();
+        c.fillStyle = C; c.fillRect(21.5, -1.5, 8.4, 3);
+        break;
+      }
+      case 'nolbondhuk': {
+        // pipe gun: long thin blue barrel, dark grip, red tape
+        box(-9, -4.6, 10, 9.2, 3, G, 1.5);
+        box(-2, -3.6, 30, 5.6, 2, B, 1.5);
+        box(26, -3, 6, 4.6, 1.4, D, 1.3);
+        box(4, -6.2, 4.4, 3.2, 1, A, 1.1);
+        box(-4, 2.6, 5, 4, 1.2, D, 1.2);
+        break;
+      }
+      case 'chabuk': {
+        // whip gun: yellow body, triple barrels, red band
+        box(-8, -5, 9, 10, 3, G, 1.5);
+        box(-1, -7.4, 22, 10, 3.6, B, 1.5);
+        box(18, -6, 12, 3.4, 1.6, D, 1.3);
+        box(18, -1.2, 12, 3.4, 1.6, D, 1.3);
+        box(18, 3.6, 12, 3.4, 1.6, D, 1.3);
+        box(6, -5.8, 3.6, 11.6, 1.2, A, 1.1);
+        break;
+      }
+      case 'jhalai': {
+        // welding torch: cyan body, flame tip, dark grip
+        box(-7, -4.8, 8.5, 8.4, 2.4, G, 1.5);
+        box(-1, -7.2, 17, 9.8, 4.2, B, 1.5);
+        rrPath(c, 2, 2.4, 10, 7.4, 3); fillStroke(c, D, ink, 1.4);
+        box(14.5, -3.8, 10, 5.2, 2, A, 1.4);
+        box(23, -4.8, 5.4, 7.6, 2, D, 1.4);
+        c.fillStyle = flash ? '#fff' : '#4cc9f0';
+        c.beginPath(); c.moveTo(28, -4.6); c.lineTo(35.5, 0); c.lineTo(28, 4.6); c.closePath(); c.fill();
+        c.strokeStyle = ink; c.lineWidth = 1.3; c.stroke();
+        c.fillStyle = flash ? '#fff' : '#e0f7ff';
+        c.beginPath(); c.moveTo(28.5, -2.2); c.lineTo(32.4, 0); c.lineTo(28.5, 2.2); c.closePath(); c.fill();
+        break;
+      }
+    }
+    c.restore();
+  }
+
+  // Small dark badge with the gun skin for HUD cards.
+  function drawWeaponBadge(key, bx, by, bw, bh) {
+    const w = WEAPONS[key];
+    ctx.fillStyle = '#0b2a24';
+    roundRect(bx, by, bw, bh, 9); ctx.fill();
+    ctx.strokeStyle = w ? w.color : PAL.cream; ctx.lineWidth = 2.4;
+    roundRect(bx, by, bw, bh, 9); ctx.stroke();
+    ctx.save();
+    ctx.translate(bx + 15, by + bh / 2 + 1);
+    ctx.scale(0.86, 0.86);
+    drawWeaponSkin(ctx, key || 'gulel', false);
+    ctx.restore();
+  }
+
+  // Bomb / gas-grenade icon (HUD chip + death card).
+  function drawNadeIcon(type, cx, cy, s) {
+    const gas = type === 'paad';
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    if (!gas) {
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = '#f42a41';
+      ctx.beginPath(); ctx.arc(0, 2, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#27302e';
+      ctx.beginPath(); ctx.arc(0, 3, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2; ctx.stroke();
+      ctx.save(); ctx.beginPath(); ctx.arc(0, 3, 10, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = '#f42a41'; ctx.fillRect(-11, -1, 22, 4);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.beginPath(); ctx.arc(-4, -1, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#8a9590'; roundRect(-4.6, -10, 9.2, 6, 1.6); ctx.fill();
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, -10); ctx.quadraticCurveTo(6, -15, 3, -18); ctx.stroke();
+      ctx.fillStyle = '#ffc93c'; ctx.beginPath(); ctx.arc(3, -19.5, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff7a18'; ctx.beginPath(); ctx.arc(3, -19.5, 1.4, 0, Math.PI * 2); ctx.fill();
+      ctx.lineCap = 'butt';
+    } else {
+      ctx.globalAlpha = 0.34; ctx.fillStyle = '#7bd93a';
+      ctx.beginPath(); ctx.arc(0, 1, 15, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      const blobs = [[-6.5, 3.4, 5.8], [0, -2, 7], [6.5, 3.4, 5.8], [0, 6.4, 5.6]];
+      ctx.fillStyle = PAL.ink;
+      for (const b of blobs) { ctx.beginPath(); ctx.arc(b[0], b[1], b[2] + 1.8, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#8ee04a';
+      for (const b of blobs) { ctx.beginPath(); ctx.arc(b[0], b[1], b[2], 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#c8f560';
+      ctx.beginPath(); ctx.arc(-2.5, -3, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#eaffd0'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-9.5, -10.5); ctx.quadraticCurveTo(-6, -14, -2.5, -11); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(2, -11.5); ctx.quadraticCurveTo(5.5, -14.5, 9, -11.5); ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function deathReason(d) {
+    if (!d) return 'ধপাস!';
+    const w = WEAPONS[d.kind];
+    const by = d.by ? d.by + ' এর ' : '';
+    if (d.kind === 'paad') return by + 'পাদের গ্যাসে শেষ!';
+    if (d.kind === 'bomaa') return by + 'বোমায় উড়ে গেছিস!';
+    if (d.kind === 'water') return 'জলে পড়ে ভেসে গেছিস!';
+    if (d.kind === 'spike') return 'কাঁটায় ফুটে গেছিস!';
+    if (d.kind === 'lathi') return by + 'লাঠির বাড়িতে!';
+    if (w) return by + w.name + '!';
+    return d.by ? by + 'হাতে!' : 'ধপাস!';
+  }
+
   function drawPickup(pk) {
     if (!pk.active) return;
     const w = WEAPONS[pk.weapon];
+    if (!w) return;
     const bob = Math.sin(state.elapsed * 3 + pk.x * 0.01) * 3;
+    const glow = 0.26 + Math.sin(state.elapsed * 4 + pk.x) * 0.08;
     ctx.save();
     ctx.translate(pk.x, pk.y - 10 + bob);
-    ctx.globalAlpha = 0.28 + Math.sin(state.elapsed * 4 + pk.x) * 0.08;
+    ctx.globalAlpha = glow;
     ctx.fillStyle = w.color;
-    ctx.beginPath(); ctx.arc(0, 0, 30, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, 34, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    ctx.fillStyle = '#1f2937';
-    roundRect(-18, -18, 36, 36, 6); ctx.fill();
-    ctx.strokeStyle = w.color; ctx.lineWidth = 3;
-    roundRect(-18, -18, 36, 36, 6); ctx.stroke();
+    // dark badge + colored frame so the gun skin stands out
     ctx.fillStyle = PAL.ink;
-    ctx.font = '800 20px ' + FONT_DISP;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(w.name[0], 0, 1);
-    label(w.name, 0, -32, '700 15px ' + FONT_BODY, PAL.cream, PAL.ink, 4, 'center');
+    roundRect(-29, -18, 58, 44, 9); ctx.fill();
+    ctx.fillStyle = '#0f3a31';
+    roundRect(-29, -22, 58, 44, 9); ctx.fill();
+    ctx.strokeStyle = w.color; ctx.lineWidth = 3;
+    roundRect(-29, -22, 58, 44, 9); ctx.stroke();
+    ctx.save();
+    ctx.translate(-10, 2);
+    ctx.scale(0.88, 0.88);
+    drawWeaponSkin(ctx, pk.weapon, false);
+    ctx.restore();
+    label(w.name, 0, -38, '700 16px ' + FONT_BODY, PAL.cream, PAL.ink, 4, 'center');
     ctx.restore();
   }
 
@@ -1430,9 +2857,29 @@
     ctx.globalAlpha = 1;
     ctx.fillStyle = '#f8fafc';
     roundRect(-14, -14, 28, 28, 6); ctx.fill();
-    ctx.fillStyle = '#ef4444';
-    ctx.fillRect(-3, -9, 6, 18);
-    ctx.fillRect(-9, -3, 18, 6);
+          ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-3, -9, 6, 18);
+      ctx.fillRect(-9, -3, 18, 6);
+      ctx.restore();
+    }
+
+  function drawFuel(fp) {
+    if (!fp.active) return;
+    const bob = Math.sin(state.elapsed * 3 + fp.x * 0.011) * 2.5;
+    ctx.save();
+    ctx.translate(fp.x, fp.y - 8 + bob);
+    ctx.globalAlpha = 0.25;
+    ctx.fillStyle = '#ffb020';
+    ctx.beginPath(); ctx.arc(0, 0, 26, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ff9800';
+    roundRect(-12, -15, 24, 30, 6); ctx.fill();
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.5;
+    roundRect(-12, -15, 24, 30, 6); ctx.stroke();
+    ctx.fillStyle = PAL.ink; ctx.fillRect(-5, -21, 10, 6);
+    ctx.fillStyle = PAL.cream; ctx.font = '800 17px ' + FONT_DISP;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('F', 0, 1);
     ctx.restore();
   }
 
@@ -1820,7 +3267,7 @@
 
   // ---------- Full layered character ----------
   // r: rig state (see makeRig). zoom: 1 in game. ringCol: team ring under feet.
-  function drawCharacter(c, def, r, x, y, aim, zoom, ringCol) {
+  function drawCharacter(c, def, r, x, y, aim, zoom, ringCol, weaponKey) {
     ensureArt(def);
     const col = def.colors, ink = PAL.ink;
     const facing = Math.cos(aim) >= 0 ? 1 : -1;
@@ -1934,14 +3381,15 @@
           c.restore();
         } else {
           c.save(); c.translate(hFx, hFy); c.rotate(armA - rec * 0.12);
-          rrPath(c, -2, -2.6, 21, 5.2, 2.2); fillStroke(c, flash ? '#ffffff' : '#d7e2dd', ink, 1.5);
-          rrPath(c, 17.5, -2.2, 6, 4.4, 1.6); fillStroke(c, flash ? '#ffffff' : '#8fa3a0', ink, 1.3);
-          rrPath(c, 3, 1.6, 4.2, 5, 1.4); fillStroke(c, flash ? '#ffffff' : '#5b6f6c', ink, 1.2);
-          if (rec > 0.55) {
-            c.fillStyle = PAL.yellow; c.beginPath(); c.arc(25, 0, 3.2 + rec * 1.6, 0, Math.PI * 2); c.fill();
-            c.fillStyle = PAL.cream; c.beginPath(); c.arc(25, 0, 1.5, 0, Math.PI * 2); c.fill();
-          }
+          c.scale(0.82, 0.82);
+          drawWeaponSkin(c, weaponKey || 'gulel', flash);
           c.restore();
+          if (rec > 0.55 && !flash) {
+            c.save(); c.translate(hFx + Math.cos(armA) * 24, hFy + Math.sin(armA) * 24);
+            c.fillStyle = PAL.yellow; c.beginPath(); c.arc(0, 0, 3.2 + rec * 1.6, 0, Math.PI * 2); c.fill();
+            c.fillStyle = PAL.cream; c.beginPath(); c.arc(0, 0, 1.5, 0, Math.PI * 2); c.fill();
+            c.restore();
+          }
         }
       }
       // 'headwear' is drawn inside the head part (tilted and blinking together with it).
@@ -1977,7 +3425,7 @@
   function drawFighter(f) {
     const def = charById(f.charId);
     if (f.dead && f.rig.deadT > 2.2) return;
-    drawCharacter(ctx, def, f.rig, f.x, f.y + f.h / 2, f.aim, 1, f.isPlayer ? PAL.blue : PAL.red);
+    drawCharacter(ctx, def, f.rig, f.x, f.y + f.h / 2, f.aim, 1, f.isPlayer ? PAL.blue : PAL.red, zoomKeyFor(f));
     if (f.dead) return;
 
     // Name tag (display name) and health bar
@@ -1991,7 +3439,7 @@
   }
 
   // Speech bubble above the head (kill line / death line, about 1.5 s).
-  function drawBubble(f) {
+  function drawBubble(f, cx, cy, vw, vh) {
     const b = f.bubble;
     if (!b) return;
     const alpha = clamp((1.5 - b.t) / 0.3, 0, 1);
@@ -2001,8 +3449,9 @@
     const w = tw + 26, h = 32;
     let by = f.y - f.h / 2 - 44;
     let bx = f.x;
-    // Keep the bubble inside the camera view.
-    const camL = state.camera.x + 8, camR = state.camera.x + VIEW_W - 8;
+    // Keep the bubble inside the visible view (world coordinates).
+    const camL = (cx != null ? cx : state.camera.x) + 8;
+    const camR = camL + (vw != null ? vw : VIEW_W) - 16;
     if (bx - w / 2 < camL) bx = camL + w / 2;
     if (bx + w / 2 > camR) bx = camR - w / 2;
     ctx.globalAlpha = alpha;
@@ -2025,40 +3474,179 @@
 
   function drawBullets() {
     for (const b of state.bullets) {
-      if (b.kind === 'rocket') {
-        ctx.fillStyle = 'rgba(255,140,60,0.35)';
-        ctx.beginPath(); ctx.arc(b.x, b.y, 12, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#374151';
-        ctx.beginPath(); ctx.arc(b.x, b.y, 6, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = '#ef4444';
-        ctx.beginPath(); ctx.arc(b.x, b.y, 3, 0, Math.PI * 2); ctx.fill();
+      if (b.kind === 'flame') {
+        // soft orange/yellow fire blob that fades out with range
+        const p = clamp(b.life / (b.life0 || 0.42), 0, 1);
+        const r = (b.r || 8) * (0.55 + 0.75 * (1 - p));
+        ctx.globalAlpha = 0.26 * p;
+        ctx.fillStyle = '#ff3d00';
+        ctx.beginPath(); ctx.arc(b.x - b.vx * 0.035, b.y - b.vy * 0.035, r * 1.35, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 0.55 * p + 0.1;
+        ctx.fillStyle = p > 0.5 ? '#ffb020' : '#ff7a18';
+        ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 0.5 * p;
+        ctx.fillStyle = '#ffe066';
+        ctx.beginPath(); ctx.arc(b.x, b.y, r * 0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
         continue;
       }
-      const len = b.kind === 'sniper' ? 0.045 : b.kind === 'shotgun' ? 0.02 : 0.025;
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = b.kind === 'sniper' ? 3 : 2.5;
+      const sp = Math.hypot(b.vx, b.vy) || 1, ux = b.vx / sp, uy = b.vy / sp;
+      if (b.kind === 'rocket') {
+        // rocket: exhaust flame + olive tube + red warhead
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = '#ff9f43';
+        ctx.beginPath(); ctx.arc(b.x - ux * 17, b.y - uy * 17, 12, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 6;
+        ctx.beginPath(); ctx.moveTo(b.x - ux * 34, b.y - uy * 34); ctx.lineTo(b.x - ux * 8, b.y - uy * 8); ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(Math.atan2(uy, ux));
+        rrPath(ctx, -13, -5.5, 23, 11, 4); fillStroke(ctx, '#7a8b3a', PAL.ink, 2.4);
+        ctx.fillStyle = '#3a4420'; ctx.fillRect(-9, -5.5, 5, 11);
+        ctx.fillStyle = '#f42a41';
+        ctx.beginPath(); ctx.moveTo(9, -5.5); ctx.lineTo(19, 0); ctx.lineTo(9, 5.5); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.fillStyle = PAL.cream; ctx.fillRect(3, -1.5, 6, 3);
+        ctx.restore();
+        continue;
+      }
+      if (b.kind === 'potka') {
+        // cracker (potka): pink cylinder with yellow bands and a sparking tail
+        ctx.save(); ctx.translate(b.x, b.y); ctx.rotate(Math.atan2(uy, ux));
+        ctx.strokeStyle = 'rgba(255, 201, 60, 0.95)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(-12, (Math.random() - 0.5) * 7); ctx.lineTo(-23, (Math.random() - 0.5) * 10); ctx.stroke();
+        ctx.lineCap = 'butt';
+        rrPath(ctx, -12, -5.5, 21, 11, 4); fillStroke(ctx, '#e83e6d', PAL.ink, 2.4);
+        ctx.fillStyle = '#ffc93c'; ctx.fillRect(-4, -5.5, 5, 11);
+        ctx.fillStyle = '#fff4dc';
+        ctx.beginPath(); ctx.arc(11, 0, 3.6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 1.6; ctx.stroke();
+        ctx.fillStyle = '#ffc93c';
+        ctx.beginPath(); ctx.arc(14 + Math.random() * 3, (Math.random() - 0.5) * 6, 2 + Math.random() * 1.6, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      const isBansh = b.kind === 'bansh', isSniper = b.kind === 'sniper', isShot = b.kind === 'shotgun', isPellet = b.kind === 'pellet';
+      const len = isBansh ? 0.08 : isSniper ? 0.06 : isShot ? 0.03 : isPellet ? 0.05 : 0.042;
+      const lw = isBansh ? 4.2 : isSniper ? 4.6 : isShot ? 3.5 : isPellet ? 4.2 : 3.4;
       ctx.beginPath();
       ctx.moveTo(b.x - b.vx * len, b.y - b.vy * len);
       ctx.lineTo(b.x, b.y);
+      ctx.lineCap = 'round';
+      // Soft glow behind a bright core so every bullet is easy to see.
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = lw + 4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+      ctx.strokeStyle = isBansh ? '#f4ffe0' : PAL.cream;
+      ctx.lineWidth = Math.max(1.4, lw * 0.4);
+      ctx.stroke();
+      ctx.lineCap = 'butt';
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Hit marker: a small cross where the player's bullet lands (red when it kills).
+  function drawHitmark() {
+    const h = state.hitmark;
+    if (!h) return;
+    const p = clamp(h.t / 0.2, 0, 1);
+    const r1 = 9 + (1 - p) * 8, r2 = 21 + (1 - p) * 8;
+    ctx.globalAlpha = Math.min(1, p * 2.5);
+    ctx.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = pass === 0 ? PAL.ink : (h.kill ? PAL.redDk : PAL.cream);
+      ctx.lineWidth = (h.kill ? 4.5 : 3.5) + (pass === 0 ? 3 : 0);
+      ctx.beginPath();
+      ctx.moveTo(h.x - r2, h.y - r2); ctx.lineTo(h.x - r1, h.y - r1);
+      ctx.moveTo(h.x + r2, h.y - r2); ctx.lineTo(h.x + r1, h.y - r1);
+      ctx.moveTo(h.x - r2, h.y + r2); ctx.lineTo(h.x - r1, h.y + r1);
+      ctx.moveTo(h.x + r2, h.y + r2); ctx.lineTo(h.x + r1, h.y + r1);
       ctx.stroke();
     }
+    ctx.lineCap = 'butt';
+    ctx.globalAlpha = 1;
   }
 
   function drawGrenades() {
     for (const g of state.grenades) {
+      const gas = g.type === 'paad';
       ctx.save();
       ctx.translate(g.x, g.y);
+      // faint glow ring so both grenade types read at a glance
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = gas ? '#7bd93a' : '#f42a41';
+      ctx.beginPath(); ctx.arc(0, 0, gas ? 13 : 11, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.rotate(g.spin);
-      ctx.fillStyle = '#166534';
-      ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#4ade80';
-      ctx.fillRect(-1.5, -10, 3, 5);
+      if (gas) {
+        // green gas canister with a white band and valve
+        rrPath(ctx, -7, -8, 14, 16, 5); fillStroke(ctx, '#5fb52c', PAL.ink, 2.2);
+        ctx.fillStyle = PAL.cream; ctx.fillRect(-7, -2, 14, 4);
+        ctx.fillStyle = '#c8f560'; ctx.fillRect(-5, -6, 3, 11);
+        ctx.fillStyle = PAL.ink; ctx.fillRect(-2.5, -12, 5, 5);
+        ctx.fillStyle = '#2f6b16'; ctx.beginPath(); ctx.arc(0, -13, 3, 0, Math.PI * 2); ctx.fill();
+      } else {
+        // dark bomb with red band and fuse
+        ctx.fillStyle = '#27302e';
+        ctx.beginPath(); ctx.arc(0, 1, 8.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#f42a41'; ctx.fillRect(-8, -2.5, 16, 3.6);
+        ctx.fillStyle = '#8a9590'; rrPath(ctx, -3.4, -9.5, 6.8, 5, 1.4); ctx.fill(); ctx.stroke();
+        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(0, -9.5); ctx.quadraticCurveTo(4.5, -13, 2, -15.5); ctx.stroke();
+        ctx.lineCap = 'butt';
+        ctx.fillStyle = '#ffc93c'; ctx.beginPath(); ctx.arc(2, -16.5, 2.6, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
       if (g.fuse < 0.5 && Math.floor(g.fuse * 16) % 2 === 0) {
-        ctx.fillStyle = '#ef4444';
+        ctx.fillStyle = gas ? '#c8f560' : '#ef4444';
         ctx.beginPath(); ctx.arc(g.x, g.y, 4, 0, Math.PI * 2); ctx.fill();
       }
     }
+  }
+
+  // Green swirling gas cloud for পাদ grenades: soft body, rotating puffs, dashed collision ring.
+  function drawGas() {
+    if (!state.gasClouds || !state.gasClouds.length) return;
+    const t = state.elapsed;
+    for (const g of state.gasClouds) {
+      const R = g.r;
+      const fade = Math.min(1, g.life / 0.7) * Math.min(1, g.cloudT / 0.16);
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.globalAlpha = fade;
+      const grd = ctx.createRadialGradient(0, 0, R * 0.12, 0, 0, R);
+      grd.addColorStop(0, 'rgba(160, 245, 90, 0.46)');
+      grd.addColorStop(0.55, 'rgba(110, 205, 55, 0.30)');
+      grd.addColorStop(1, 'rgba(70, 150, 30, 0)');
+      ctx.fillStyle = grd;
+      ctx.beginPath(); ctx.ellipse(0, 0, R, R * 0.85, 0, 0, Math.PI * 2); ctx.fill();
+      // swirling lighter/darker puffs
+      for (let i = 0; i < 8; i++) {
+        const dir = i % 2 ? 1 : -1;
+        const a = t * (0.55 + (i % 3) * 0.2) * dir + i * 1.9;
+        const rr = R * (0.22 + 0.48 * ((i * 37) % 10) / 10);
+        const px = Math.cos(a) * rr, py = Math.sin(a) * rr * 0.72;
+        const pr = R * (0.14 + 0.04 * Math.sin(t * 2.7 + i * 1.3));
+        ctx.fillStyle = i % 2 ? 'rgba(180, 250, 120, 0.30)' : 'rgba(60, 140, 35, 0.32)';
+        ctx.beginPath(); ctx.ellipse(px, py, pr * 1.25, pr, a * 0.4, 0, Math.PI * 2); ctx.fill();
+      }
+      // dashed collision ring
+      ctx.globalAlpha = fade * 0.95;
+      ctx.strokeStyle = '#c8f560';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([12, 9]);
+      ctx.lineDashOffset = -t * 28;
+      ctx.beginPath(); ctx.ellipse(0, 0, R, R * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
   }
 
   function drawEffects() {
@@ -2071,7 +3659,7 @@
       } else if (e.type === 'flash') {
         ctx.globalAlpha = 1 - p;
         ctx.fillStyle = e.color;
-        ctx.beginPath(); ctx.arc(e.x, e.y, 12 * (1 - p * 0.5), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(e.x, e.y, 17 * (1 - p * 0.5), 0, Math.PI * 2); ctx.fill();
       } else if (e.type === 'spark') {
         ctx.globalAlpha = 1 - p;
         ctx.fillStyle = e.color;
@@ -2104,167 +3692,202 @@
   }
 
   // ---------- Rendering: HUD ----------
+  // Small gear icon for the settings button.
+  function gearGlyph(gx, gy, r, col) {
+    ctx.fillStyle = col; ctx.strokeStyle = col;
+    ctx.beginPath(); ctx.arc(gx, gy, r * 0.5, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(gx, gy, r * 0.78, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i++) {
+      const a = i * Math.PI / 4;
+      ctx.beginPath();
+      ctx.moveTo(gx + Math.cos(a) * r * 0.8, gy + Math.sin(a) * r * 0.8);
+      ctx.lineTo(gx + Math.cos(a) * r * 1.14, gy + Math.sin(a) * r * 1.14);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+  }
+
+  // Top-left single zoom button: tap to cycle 1x → 2x → 4x → 7x (1x = closest, 7x = widest).
+  function drawZoomUI() {
+    const x = ZOOMUI.x, y = ZOOMUI.y, w = ZOOMUI.w, h = ZOOMUI.h;
+    const levels = zoomLevelsFor(state.player);
+    const cur = state.zoomTarget != null ? state.zoomTarget : (levels[0] || 1);
+    panel(x, y, w, h, 12);
+    // small magnifier icon
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x + 18, y + 16, 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 22.5, y + 20.5); ctx.lineTo(x + 27, y + 25); ctx.stroke();
+    ctx.lineCap = 'butt';
+    label(cur + 'x', x + 56, y + h / 2 + 1, '800 18px ' + FONT_DISP, PAL.green, PAL.ink, 0, 'center');
+  }
+
+  // Top-right settings button (gear + label).
+  function drawSettingsUI() {
+    panel(SETUI.x, SETUI.y, SETUI.w, SETUI.h, 12);
+    gearGlyph(SETUI.x + SETUI.w / 2, SETUI.y + SETUI.h / 2 + 1, 11, PAL.ink);
+  }
+
   function drawHUD() {
     const p = state.player;
     ctx.textBaseline = 'middle';
 
-    // Health, fuel and kills panel, with the player's head portrait
-    panel(16, 14, 360, 104);
     const pdef = charById(p.charId);
-    ctx.drawImage(portraitCanvas(pdef, 72), 26, 30, 72, 72);
-    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(62, 66, 36, 0, Math.PI * 2); ctx.stroke();
 
-    const BX = 108, BW = 236;
+    // Small life + fuel + kills card, left of the timer
+    const fc = HUD_CARDS.fuel;
+    panel(fc.x, fc.y, fc.w, fc.h, 14);
+    const pr = 40, pcx = fc.x + 10 + pr / 2, pcy = fc.y + fc.h / 2;
+    ctx.drawImage(portraitCanvas(pdef, pr), pcx - pr / 2, pcy - pr / 2, pr, pr);
+    ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(pcx, pcy, pr / 2, 0, Math.PI * 2); ctx.stroke();
+    const bx = fc.x + 56, bw = fc.x + fc.w - 10 - bx;
     const hpPct = clamp(p.hp / p.maxHp, 0, 1);
     ctx.fillStyle = 'rgba(11,42,36,0.14)';
-    roundRect(BX, 26, BW, 28, 8); ctx.fill();
+    roundRect(bx, fc.y + 7, bw, 19, 7); ctx.fill();
     if (hpPct > 0) {
       ctx.fillStyle = hpPct > 0.5 ? PAL.greenLt : hpPct > 0.25 ? PAL.yellow : PAL.red;
-      roundRect(BX, 26, Math.max(10, BW * hpPct), 28, 8); ctx.fill();
+      roundRect(bx, fc.y + 7, Math.max(8, bw * hpPct), 19, 7); ctx.fill();
     }
-    label('প্রাণ', BX + 10, 41, '700 16px ' + FONT_BODY, PAL.cream, PAL.ink, 4);
-    label(String(Math.max(0, Math.ceil(p.hp))), BX + BW - 12, 41, '800 24px ' + FONT_DISP, PAL.cream, PAL.ink, 4, 'right');
+    label('প্রাণ', bx + 8, fc.y + 17, '700 12px ' + FONT_BODY, PAL.cream, PAL.ink, 3);
+    label(String(Math.max(0, Math.ceil(p.hp))), bx + bw - 7, fc.y + 17, '800 15px ' + FONT_DISP, PAL.cream, PAL.ink, 3, 'right');
 
     const fuelPct = clamp(p.fuel / FUEL_MAX, 0, 1);
     ctx.fillStyle = 'rgba(11,42,36,0.14)';
-    roundRect(BX, 62, BW, 18, 6); ctx.fill();
+    roundRect(bx, fc.y + 30, bw, 13, 5); ctx.fill();
     if (fuelPct > 0) {
       ctx.fillStyle = PAL.yellow;
-      roundRect(BX, 62, Math.max(8, BW * fuelPct), 18, 6); ctx.fill();
+      roundRect(bx, fc.y + 30, Math.max(6, bw * fuelPct), 13, 5); ctx.fill();
     }
-    label('জ্বালানি', BX + 10, 72, '700 14px ' + FONT_BODY, PAL.ink, PAL.ink, 0);
+    label('জ্বালানি', bx + 8, fc.y + 37, '700 11px ' + FONT_BODY, PAL.ink, PAL.yellow, 0);
 
-    label('কিল', BX + 4, 98, '700 17px ' + FONT_BODY, PAL.green, PAL.ink, 0);
-    label(String(p.kills), BX + 56, 98, '800 24px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
+    label('কিল', bx + 2, fc.y + 55, '700 13px ' + FONT_BODY, PAL.green, PAL.ink, 0);
+    label(bnDigits(p.kills), bx + 34, fc.y + 55, '800 15px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
 
-    // Timer and map name
+    // Timer only, in the middle
+    const tc = HUD_CARDS.time;
     const mm = Math.floor(state.time / 60);
     const ss = Math.floor(state.time % 60);
     const tstr = mm + ':' + (ss < 10 ? '0' : '') + ss;
-    panel(VIEW_W / 2 - 100, 14, 200, 72);
-    label(tstr, VIEW_W / 2, 43, '800 34px ' + FONT_DISP, state.time <= 30 ? PAL.red : PAL.ink, PAL.ink, 0, 'center');
-    label(map.name, VIEW_W / 2, 70, '700 15px ' + FONT_BODY, PAL.green, PAL.ink, 0, 'center');
+    panel(tc.x, tc.y, tc.w, tc.h, 14);
+    label(tstr, tc.x + tc.w / 2, tc.y + tc.h / 2 - 6, '800 30px ' + FONT_DISP, state.time <= 30 ? PAL.red : PAL.ink, PAL.ink, 0, 'center');
+    label('কিল ' + bnDigits(p.kills) + '  ·  মৃত্যু ' + bnDigits(p.deaths), tc.x + tc.w / 2, tc.y + tc.h - 11, '700 12px ' + FONT_BODY, PAL.green, PAL.ink, 0, 'center');
 
-    // Kill feed: [portrait] killer name  ->  [portrait] victim name. Own kills and deaths are highlighted.
-    ctx.textBaseline = 'middle';
-    let fy = 46;
-    for (const f of state.feed) {
-      const alpha = clamp((5 - f.t) / 0.8, 0, 1);
-      ctx.globalAlpha = alpha;
-      if (f.kills) {
-        const vdef = charById(f.victim.charId);
-        const kdef = f.killer ? charById(f.killer.charId) : null;
-        ctx.font = '700 16px ' + FONT_BODY;
-        const vw = ctx.measureText(f.victim.name).width;
-        const kw = kdef ? ctx.measureText(f.killer.name).width : 0;
-        const PICO = 28, GAP = 6, MID = 26;
-        const total = (kdef ? PICO + GAP + kw + GAP + MID + GAP : 0) + PICO + GAP + vw + 22;
-        const right = VIEW_W - 16, left = right - total;
-        ctx.fillStyle = f.ownKill ? PAL.yellow : f.own ? PAL.redDk : 'rgba(11,42,36,0.9)';
-        roundRect(left, fy - 20, total, 40, 14); ctx.fill();
-        ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2.5;
-        roundRect(left, fy - 20, total, 40, 14); ctx.stroke();
-        const tc = f.own ? (f.ownKill ? PAL.ink : PAL.cream) : PAL.cream;
-        let x = left + 11;
-        ctx.textAlign = 'left';
-        if (kdef) {
-          ctx.drawImage(portraitCanvas(kdef, 26), x, fy - 13, PICO, PICO); x += PICO + GAP;
-          ctx.fillStyle = tc; ctx.fillText(f.killer.name, x, fy + 1); x += kw + GAP;
-          // small gun glyph
-          ctx.fillStyle = tc;
-          ctx.fillRect(x + 3, fy - 5, 16, 5);
-          ctx.fillRect(x + 5, fy, 4, 6);
-          ctx.fillRect(x + 17, fy - 3, 4, 2);
-          x += MID + GAP;
-        }
-        ctx.drawImage(portraitCanvas(vdef, 26), x, fy - 13, PICO, PICO); x += PICO + GAP;
-        ctx.fillStyle = tc; ctx.fillText(f.victim.name, x, fy + 1);
-        fy += 48;
-      } else {
-        ctx.font = '700 16px ' + FONT_BODY;
-        ctx.textAlign = 'right';
-        const tw = ctx.measureText(f.text).width;
-        ctx.fillStyle = 'rgba(11,42,36,0.88)';
-        roundRect(VIEW_W - 20 - tw - 30, fy - 18, tw + 30, 36, 12); ctx.fill();
-        ctx.fillStyle = f.color || PAL.yellow;
-        roundRect(VIEW_W - 20 - tw - 30, fy - 18, 8, 36, 4); ctx.fill();
-        ctx.fillStyle = PAL.cream;
-        ctx.fillText(f.text, VIEW_W - 32, fy + 1);
-        fy += 44;
+    // Weapon card + bomb/gas chip, right of the timer (both are tappable).
+    const ac = HUD_CARDS.ammo;
+    panel(ac.x, ac.y, ac.w, ac.h, 14);
+    const def = curDef(p), slot = curSlot(p);
+    const gh = GUN_HIT, nh = NADE_HIT;
+
+    // Gun chip: [skin badge] name, ammo, bar, slot pills. Tap to switch weapon.
+    ctx.fillStyle = 'rgba(11,42,36,0.07)';
+    roundRect(gh.x, gh.y, gh.w, gh.h, 11); ctx.fill();
+    drawWeaponBadge(slot && slot.key ? slot.key : 'gulel', gh.x + 3, gh.y + 4, 50, gh.h - 8);
+    const tx0 = gh.x + 60, tx1 = gh.x + gh.w - 6, tw = tx1 - tx0;
+    if (def && slot) {
+      ctx.textAlign = 'left'; ctx.fillStyle = PAL.ink;
+      let nameFont = 15;
+      ctx.font = '800 ' + nameFont + 'px ' + FONT_DISP;
+      while (nameFont > 10 && ctx.measureText(def.name).width > tw - 54) { nameFont--; ctx.font = '800 ' + nameFont + 'px ' + FONT_DISP; }
+      ctx.fillText(def.name, tx0, gh.y + 14);
+      ctx.textAlign = 'right'; ctx.fillStyle = PAL.redDk;
+      ctx.font = '800 15px ' + FONT_DISP;
+      const resTxt = slot.reserve === Infinity ? '∞' : String(slot.reserve);
+      ctx.fillText(slot.mag + ' / ' + resTxt, tx1, gh.y + 14);
+      // ammo / reload bar
+      ctx.fillStyle = 'rgba(11,42,36,0.14)';
+      roundRect(tx0, gh.y + 25, tw, 8, 4); ctx.fill();
+      if (p.reloadT > 0 && def.reload > 0) {
+        const q = clamp(1 - p.reloadT / def.reload, 0, 1);
+        ctx.fillStyle = PAL.red;
+        roundRect(tx0, gh.y + 25, Math.max(6, tw * q), 8, 4); ctx.fill();
+      } else if (def.mag > 0) {
+        const q = clamp(slot.mag / def.mag, 0, 1);
+        ctx.fillStyle = PAL.greenLt;
+        roundRect(tx0, gh.y + 25, Math.max(4, tw * q), 8, 4); ctx.fill();
       }
+      // slot pills with skin name
+      for (let i = 0; i < 2; i++) {
+        const s = p.slots[i];
+        const active = p.idx === i && !!s.key;
+        const px = tx0 + i * 65, py = gh.y + 37, pw = 61, ph = 15;
+        ctx.fillStyle = active ? PAL.yellow : 'rgba(11,42,36,0.10)';
+        roundRect(px, py, pw, ph, 6); ctx.fill();
+        ctx.strokeStyle = active ? PAL.ink : 'rgba(11,42,36,0.3)';
+        ctx.lineWidth = active ? 2 : 1.5;
+        roundRect(px, py, pw, ph, 6); ctx.stroke();
+        ctx.fillStyle = s.key ? PAL.ink : 'rgba(11,42,36,0.45)';
+        ctx.font = '700 10px ' + FONT_BODY;
+        ctx.textAlign = 'center';
+        ctx.fillText(['১ ', '২ '][i] + (s.key && WEAPONS[s.key] ? WEAPONS[s.key].name : 'খালি'), px + pw / 2, py + ph / 2 + 1, pw - 6);
+      }
+    } else {
+      ctx.textAlign = 'left'; ctx.fillStyle = PAL.ink;
+      ctx.font = '800 15px ' + FONT_DISP;
+      ctx.fillText('খালি', tx0, gh.y + 20);
+    }
+
+    // Bomb / gas chip: icon + name + count. Tap (or B) switches বোমা ↔ পাদ.
+    const nt = currentNadeType(p);
+    const ngd = GRENADES[nt] || GRENADES.bomaa;
+    const isGas = nt === 'paad';
+    ctx.fillStyle = isGas ? 'rgba(123,217,58,0.45)' : 'rgba(244,42,65,0.14)';
+    roundRect(nh.x, nh.y, nh.w, nh.h, 11); ctx.fill();
+    ctx.strokeStyle = isGas ? '#2f6b16' : PAL.ink; ctx.lineWidth = 2.5;
+    roundRect(nh.x, nh.y, nh.w, nh.h, 11); ctx.stroke();
+    drawNadeIcon(nt, nh.x + 24, nh.y + nh.h / 2 + 1, 0.92);
+    ctx.font = '800 14px ' + FONT_BODY;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = PAL.ink;
+    ctx.fillText(ngd.name, nh.x + 60, nh.y + 17);
+    label('×' + p.grenades, nh.x + 60, nh.y + 38, '800 17px ' + FONT_DISP, isGas ? '#1f5c0d' : PAL.redDk, PAL.cream, 3, 'center');
+
+    // Corner buttons: zoom (left) and settings (right)
+    drawZoomUI();
+    drawSettingsUI();
+
+    // Kill feed: one small line at top centre (like Mini Militia): "killer মারছে victimকে weapon দিয়ে". Fades out fast.
+    ctx.textBaseline = 'middle';
+    let fy = 96;
+    for (const f of state.feed) {
+      const alpha = clamp((2.8 - f.t) / 0.9, 0, 1) * 0.82;
+      ctx.globalAlpha = alpha;
+      let text, col;
+      if (f.kills) {
+        if (f.killer) {
+          const wn = weaponNameBn(f.kind);
+          text = f.killer.name + ' মারছে ' + f.victim.name + 'কে' + (wn ? ' ' + wn + ' দিয়ে' : '');
+        } else {
+          text = f.victim.name + ' মারা গেল';
+        }
+        col = f.ownKill ? PAL.yellow : (f.own ? '#ff9a9f' : PAL.cream);
+      } else {
+        text = f.text;
+        col = f.color || PAL.yellow;
+      }
+      label(text, VIEW_W / 2, fy, '700 15px ' + FONT_BODY, col, PAL.ink, 3, 'center');
+      fy += 22;
     }
     ctx.globalAlpha = 1;
 
-    // Weapon panel
-    const px = 16, py = VIEW_H - 132, pw = 430, ph = 116;
-    panel(px, py, pw, ph);
-
-    for (let i = 0; i < 2; i++) {
-      const s = p.slots[i];
-      const sx = px + 14 + i * 128, sy = py + 12;
-      const active = p.idx === i && !!s.key;
-      ctx.fillStyle = active ? PAL.yellow : 'rgba(11,42,36,0.10)';
-      roundRect(sx, sy, 120, 28, 10); ctx.fill();
-      ctx.strokeStyle = active ? PAL.ink : 'rgba(11,42,36,0.35)';
-      ctx.lineWidth = active ? 3 : 2;
-      roundRect(sx, sy, 120, 28, 10); ctx.stroke();
-      ctx.font = '700 15px ' + FONT_BODY;
-      ctx.textAlign = 'left';
-      ctx.fillStyle = s.key ? PAL.ink : 'rgba(11,42,36,0.45)';
-      ctx.fillText((i + 1) + '  ' + (s.key ? WEAPONS[s.key].name : 'খালি'), sx + 10, sy + 15);
-    }
-
-    const def = curDef(p);
-    const slot = curSlot(p);
-    if (def && slot) {
-      ctx.fillStyle = def.color;
-      ctx.beginPath(); ctx.arc(px + 24, py + 62, 9, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3; ctx.stroke();
-      ctx.textAlign = 'left';
-      ctx.fillStyle = PAL.ink;
-      ctx.font = '800 27px ' + FONT_DISP;
-      ctx.fillText(def.name, px + 40, py + 62);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = PAL.ink;
-      ctx.font = '800 28px ' + FONT_DISP;
-      const resTxt = slot.reserve === Infinity ? '∞' : String(slot.reserve);
-      ctx.fillText(slot.mag + ' / ' + resTxt, px + pw - 16, py + 62);
-      if (p.reloadT > 0 && def.reload > 0) {
-        const q = clamp(1 - p.reloadT / def.reload, 0, 1);
-        ctx.fillStyle = 'rgba(11,42,36,0.14)';
-        roundRect(px + 16, py + 88, pw - 32, 9, 4); ctx.fill();
-        ctx.fillStyle = PAL.red;
-        roundRect(px + 16, py + 88, Math.max(6, (pw - 32) * q), 9, 4); ctx.fill();
-      } else {
-        ctx.textAlign = 'left';
-        ctx.fillStyle = PAL.green;
-        ctx.font = '700 15px ' + FONT_BODY;
-        ctx.fillText(IS_TOUCH ? 'হাতিয়ার বদলাতে "হাতিয়ার" চাপো' : 'Q — হাতিয়ার বদল   R — রিলোড', px + 16, py + 92);
-      }
-    }
-    ctx.textAlign = 'right';
-    ctx.fillStyle = PAL.redDk;
-    ctx.font = '800 19px ' + FONT_DISP;
-    ctx.fillText('বোমা ×' + p.grenades, px + pw - 16, py + 27);
-
-    // Control hint (desktop only)
-    if (!IS_TOUCH) {
-      label('A/D চলো · W/Space জেটপ্যাক · ক্লিক গুলি · Q হাতিয়ার · R রিলোড · F লাঠি · G বোমা · M শব্দ', VIEW_W / 2 + 60, VIEW_H - 15, '600 15px ' + FONT_BODY, PAL.cream, PAL.ink, 4, 'center');
-    }
-
-    // Small death card: portrait + name + the character's own die line
-    if (p.dead) {
-      const cw = 440, ch = 116, cx0 = VIEW_W / 2 - cw / 2, cy0 = VIEW_H / 2 - 170;
-      panel(cx0, cy0, cw, ch);
-      ctx.drawImage(portraitCanvas(pdef, 72), cx0 + 16, cy0 + 20, 72, 72);
-      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(cx0 + 52, cy0 + 56, 36, 0, Math.PI * 2); ctx.stroke();
-      label('তুই মরে গেলি!', cx0 + 102, cy0 + 24, '800 26px ' + FONT_DISP, PAL.redDk, PAL.ink, 0);
-      label(p.name, cx0 + 102, cy0 + 50, '700 18px ' + FONT_BODY, PAL.green, PAL.ink, 0);
-      const dl = p.lastLine || (pdef.lines && pdef.lines.die && pdef.lines.die[0]) || '';
-      label('“' + dl + '”', cx0 + 102, cy0 + 73, '600 16px ' + FONT_BODY, PAL.ink, PAL.ink, 0);
-      label('ফিরে আসছিস ' + Math.max(0, p.respawnTimer).toFixed(1) + ' সেকেন্ডে', cx0 + 102, cy0 + 96, '600 14px ' + FONT_BODY, '#3c5a52', PAL.ink, 0);
+    // Clear death card: big red title, what/who got you, respawn countdown bar.
+    if (p.dead && !state.over) {
+      const cw = 400, ch = 120, cx0 = VIEW_W / 2 - cw / 2, cy0 = VIEW_H / 2 - 130;
+      panel(cx0, cy0, cw, ch, 18);
+      label('তুমি মরে গেছ!', VIEW_W / 2, cy0 + 30, '800 30px ' + FONT_DISP, PAL.redDk, PAL.ink, 0, 'center');
+      const txt = deathReason(p.death);
+      label(txt, VIEW_W / 2, cy0 + 62, '700 18px ' + FONT_BODY, PAL.ink, PAL.ink, 0, 'center');
+      const secs = Math.max(0, p.respawnTimer);
+      label('ফিরে আসছিস ' + bnDigits(secs.toFixed(1)) + ' সেকেন্ডে', VIEW_W / 2, cy0 + 86, '700 14px ' + FONT_BODY, '#1f4d3f', PAL.cream, 3, 'center');
+      const bw2 = 280, bx2 = VIEW_W / 2 - bw2 / 2, by2 = cy0 + 98;
+      ctx.fillStyle = 'rgba(11,42,36,0.14)';
+      roundRect(bx2, by2, bw2, 8, 4); ctx.fill();
+      const q = clamp(1 - secs / RESPAWN_TIME, 0, 1);
+      ctx.fillStyle = PAL.red;
+      roundRect(bx2, by2, Math.max(6, bw2 * q), 8, 4); ctx.fill();
+      ctx.strokeStyle = PAL.ink; ctx.lineWidth = 2;
+      roundRect(bx2, by2, bw2, 8, 4); ctx.stroke();
     }
   }
 
@@ -2280,34 +3903,46 @@
       sx = (Math.random() - 0.5) * state.shake;
       sy = (Math.random() - 0.5) * state.shake;
     }
-    const cx = Math.round(cam.x + sx), cy = Math.round(cam.y + sy);
+    const z = clamp(state.zoom || 1, 0.4, 2.6);
+    const vw = VIEW_W / z, vh = VIEW_H / z;
+    const cx = Math.round(cam.x + sx / z), cy = Math.round(cam.y + sy / z);
 
     drawBackground(cx, cy);
 
     ctx.save();
+    ctx.scale(z, z);
     ctx.translate(-cx, -cy);
 
     if (map.water) drawWater();
-    drawWires();
+    drawSceneryBack();
 
     for (const bl of map.blocks) {
-      if (bl.x + bl.w < cx - 20 || bl.x > cx + VIEW_W + 20) continue;
-      if (bl.y + bl.h < cy - 20 || bl.y > cy + VIEW_H + 20) continue;
+      if (bl.x + bl.w < cx - 260 || bl.x > cx + vw + 260) continue;
+      if (bl.y + bl.h < cy - 280 || bl.y > cy + vh + 280) continue;
       drawBlock(bl);
     }
 
-    if (map.rickshaw) drawRickshaw(map.rickshaw.x, map.rickshaw.y);
+    drawMapGadgets();
+    drawSceneryFront();
 
     for (const pk of state.pickups) drawPickup(pk);
+    for (const fp of state.fuels) drawFuel(fp);
     for (const k of state.kits) drawKit(k);
     for (const f of state.fighters) drawFighter(f);
+    drawGas();
     drawBullets();
     drawGrenades();
     drawEffects();
+    drawHitmark();
+    for (const f of state.fighters) drawBubble(f, cx, cy, vw, vh);
 
     ctx.restore();
 
-    for (const f of state.fighters) drawBubble(f);
+    // When the player is dead, dim the world a little so the death card reads clearly.
+    if (state.player && state.player.dead && !state.over) {
+      ctx.fillStyle = 'rgba(5, 26, 22, 0.5)';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
     drawHUD();
     drawCountdown();
   }
@@ -2535,65 +4170,11 @@
   function drawMapThumb(cv, m) {
     const t = cv.getContext('2d');
     const W = cv.width, H = cv.height;
-    const rr = (x, y, w, h, r) => {
-      t.beginPath(); t.moveTo(x + r, y);
-      t.arcTo(x + w, y, x + w, y + h, r); t.arcTo(x + w, y + h, x, y + h, r);
-      t.arcTo(x, y + h, x, y, r); t.arcTo(x, y, x + w, y, r); t.closePath();
-    };
-    const stops = {
-      dhaka: ['#0b4a3e', '#e2703a', '#ffc93c'],
-      sundarbans: ['#0b3b2e', '#1f7a5a', '#cfe8a8'],
-      launch: ['#103c48', '#d9556a', '#ffc93c'],
-    }[m.id] || ['#0b4a3e', '#e2703a', '#ffc93c'];
+    if (window.GULI_MAPART && window.GULI_MAPART.thumbnail) { window.GULI_MAPART.thumbnail(t, m, W, H); return; }
+    const stops = (m.bg && m.bg.stops) || ['#1d355f', '#4f7aa6', '#a8c9e0'];
     const g = t.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, stops[0]); g.addColorStop(0.55, stops[1]); g.addColorStop(1, stops[2]);
+    stops.forEach((c, i) => g.addColorStop(i / Math.max(1, stops.length - 1), c));
     t.fillStyle = g; t.fillRect(0, 0, W, H);
-
-    if (m.id === 'dhaka') {
-      t.fillStyle = '#fff4dc'; t.beginPath(); t.arc(238, 78, 30, 0, Math.PI * 2); t.fill();
-      for (const b of [[0, 46, 70], [42, 38, 96], [84, 52, 62], [132, 40, 88], [178, 50, 70], [246, 44, 92], [284, 36, 60]]) {
-        t.fillStyle = '#0a3d35'; t.fillRect(b[0], 150 - b[2], b[1], b[2]);
-        t.fillStyle = 'rgba(255,201,60,0.75)';
-        for (let wy = 150 - b[2] + 12; wy < 140; wy += 20) {
-          for (let wx = b[0] + 8; wx < b[0] + b[1] - 10; wx += 16) t.fillRect(wx, wy, 6, 8);
-        }
-      }
-      t.fillStyle = '#072e29'; t.fillRect(0, 142, W, 38);
-      t.fillStyle = '#0b3f38'; t.fillRect(10, 114, 96, 28); t.fillRect(150, 122, 86, 20); t.fillRect(250, 106, 70, 36);
-      t.fillStyle = '#b5483a'; t.fillRect(6, 106, 104, 10); t.fillRect(246, 98, 78, 10);
-      t.fillStyle = '#9fb8b0'; t.fillRect(42, 94, 16, 12);
-      t.fillStyle = '#fff4dc'; t.fillRect(292, 62, 3, 40);
-      t.fillStyle = '#006a4e'; t.fillRect(295, 62, 22, 14);
-      t.fillStyle = '#f42a41'; t.beginPath(); t.arc(303, 69, 4, 0, Math.PI * 2); t.fill();
-    } else if (m.id === 'sundarbans') {
-      t.fillStyle = '#fff4dc'; t.beginPath(); t.arc(250, 52, 24, 0, Math.PI * 2); t.fill();
-      t.fillStyle = '#0d4a35';
-      for (const c of [[40, 92, 46], [110, 76, 54], [186, 88, 48], [262, 70, 52], [312, 96, 38]]) {
-        t.beginPath(); t.arc(c[0], c[1], c[2], 0, Math.PI * 2); t.fill();
-      }
-      t.fillStyle = '#3b2a1e'; t.fillRect(100, 96, 14, 68); t.fillRect(248, 88, 14, 76);
-      t.fillStyle = '#b45309'; rr(152, 108, 74, 8, 3); t.fill();
-      t.fillStyle = '#1a7a5c'; t.fillRect(0, 146, W, 16);
-      t.fillStyle = '#0e4a40'; t.fillRect(0, 160, W, 22);
-      t.strokeStyle = 'rgba(190,240,240,0.45)'; t.lineWidth = 2;
-      for (let i = 0; i < 4; i++) { t.beginPath(); t.moveTo(24 + i * 42, 166 + (i % 2) * 6); t.lineTo(94 + i * 42, 166 + (i % 2) * 6); t.stroke(); }
-    } else {
-      t.fillStyle = '#fff4dc'; t.beginPath(); t.arc(228, 66, 28, 0, Math.PI * 2); t.fill();
-      t.fillStyle = '#173f4a'; t.fillRect(0, 128, W, 10);
-      t.fillStyle = '#0f4a52'; t.fillRect(0, 136, W, 46);
-      t.strokeStyle = 'rgba(190,240,240,0.4)'; t.lineWidth = 2;
-      for (let i = 0; i < 4; i++) { t.beginPath(); t.moveTo(20 + i * 44, 148 + (i % 2) * 8); t.lineTo(90 + i * 44, 148 + (i % 2) * 8); t.stroke(); }
-      t.fillStyle = '#fff4dc'; t.beginPath(); t.moveTo(70, 138); t.lineTo(252, 138); t.lineTo(238, 162); t.lineTo(88, 162); t.closePath(); t.fill();
-      t.fillStyle = '#006a4e'; t.fillRect(70, 140, 182, 5);
-      t.fillStyle = '#f42a41'; t.fillRect(70, 150, 168, 4);
-      t.fillStyle = '#fff4dc'; t.fillRect(96, 110, 130, 26); t.strokeStyle = '#0b2a24'; t.lineWidth = 2; t.strokeRect(96, 110, 130, 26);
-      t.fillRect(116, 86, 92, 22); t.strokeRect(116, 86, 92, 22);
-      t.fillStyle = '#006a4e'; t.fillRect(140, 62, 44, 22); t.strokeRect(140, 62, 44, 22);
-      t.fillStyle = '#0b2a24'; t.fillRect(160, 30, 3, 32);
-      t.fillStyle = '#006a4e'; t.fillRect(163, 32, 26, 16);
-      t.fillStyle = '#f42a41'; t.beginPath(); t.arc(173, 40, 5, 0, Math.PI * 2); t.fill();
-      t.fillStyle = '#ffc93c'; t.fillRect(26, 142, 36, 7); t.fillRect(262, 144, 34, 7);
-    }
     t.strokeStyle = '#0b2a24'; t.lineWidth = 6; t.strokeRect(0, 0, W, H);
   }
 
@@ -2619,12 +4200,24 @@
     Sound.play('click');
   }
 
+  function showLoading(msg) {
+    const el = document.getElementById('loading');
+    if (!el) return;
+    const t = el.querySelector('.load-text');
+    if (t && msg) t.textContent = msg;
+    el.classList.remove('hidden');
+  }
+  function hideLoading() {
+    const el = document.getElementById('loading');
+    if (el) el.classList.add('hidden');
+  }
   function openModal(title, body, onMount) {
     let m = document.getElementById('modal');
     if (!m) {
       m = document.createElement('div');
       m.id = 'modal';
-      overlayBody.appendChild(m);
+      // Mounted on the page so settings also open during a match (the menu overlay is hidden then).
+      document.body.appendChild(m);
     }
     m.className = 'modal';
     m.innerHTML = `
@@ -2644,30 +4237,36 @@
   function openHelp() {
     openModal('কীভাবে খেলবে', `
       <div class="controls">
-        <div><b>A / D</b> চলো</div>
-        <div><b>W / Space</b> জেটপ্যাক</div>
-        <div><b>মাউস + ক্লিক</b> নিশানা, গুলি</div>
-        <div><b>Q / 1 2</b> হাতিয়ার বদল</div>
-        <div><b>R</b> রিলোড</div>
-        <div><b>F / ডান ক্লিক</b> লাঠি</div>
-        <div><b>G</b> বোমা ছোড়ো</div>
-        <div><b>M</b> শব্দ চালু / বন্ধ</div>
+        <div><b>A / D</b> বা বাঁয়ের জয়স্টিক — ডানে-বাঁয়ে চলো</div>
+        <div><b>W / Space</b> বা জয়স্টিক উপরে / জেট বাটন — জেটপ্যাক উড়ো</div>
+        <div><b>মাউস + ক্লিক</b> বা ডানের জয়স্টিক — নিশানা ও গুলি</div>
+        <div><b>Q / 1 2</b> বা হাতিয়ারের কার্ডে ট্যাপ — হাতিয়ার বদল</div>
+        <div><b>R</b> — রিলোড</div>
+        <div><b>F / ডান ক্লিক</b> — লাঠি</div>
+        <div><b>G / E</b> — বোমা ছোড়ো</div>
+        <div><b>B</b> বা বোমার আইকনে ট্যাপ — <b>বোমা ↔ পাদ</b> (সবুজ গ্যাস)</div>
+        <div><b>+ / − / চাকা</b> বা উপরের জুম বাটনে ট্যাপ — <b>1x → 2x → 4x → 7x</b> (1x = সবচেয়ে কাছের, 7x = সবচেয়ে দূরের)</div>
+        <div><b>M</b> — শব্দ চালু / বন্ধ</div>
       </div>
-      <p class="rules">গুলেলের গুলি শেষ হয় না। বাক্স থেকে নতুন হাতিয়ার, ডাক্তারবাক্স থেকে স্বাস্থ্য কিট। ফোনে নিজে থেকেই নিশানা হয়। পানিতে পড়লে শেষ!</p>`);
+      <p class="rules">১৩টা দেশি হাতিয়ার — গুলেল, গুলতি, কাট্টা, টকটক, বাঁশ, মশাল, ধিশুম, পটকা, নিশানা, বজ্রপাত, নলবন্দুক, চাবুক, ঝালাই। পটকা আর বজ্রপাত ফাটে, মশাল আর ঝালাই আগুন ছোড়ে, নিশানা আর বাঁশ দূরের নিশানায় ভয়ংকর! বাক্স থেকে নতুন হাতিয়ার (স্কিন সহ), ডাক্তারবাক্স থেকে স্বাস্থ্য কিট, কমলা ক্যান থেকে জ্বালানি। গোলাপি প্যাডে উঠলে সোজা উপরে ছুটবে, সোনালি দাগ (জিপলাইন) নিজেই ধরে নামিয়ে দেবে। সাদা কাঁটা আর লাল চিমনিতে হাত দিও না। ফোনে নিজে থেকেই নিশানা হয়, চাইলে ডানের জয়স্টিক দিয়ে নিশানা বদলাও। পানিতে পড়লে শেষ!</p>`);
   }
 
-  function openSettings() {
+  function openSettings(inGame) {
+    const inMatch = !!(inGame && state && !state.over);
     openModal('সেটিংস', `
       <div class="setrow">
         <span>শব্দ</span>
         <button class="chip ${Settings.muted ? '' : 'on'}" id="set-sound">${Settings.muted ? 'বন্ধ' : 'চালু'}</button>
       </div>
-      <div class="setrow">
+      <div class="setrow setrow-sens">
         <span>নিশানার সংবেদনশীলতা</span>
+        <button class="chip" id="set-sens-down" aria-label="কমাও">−</button>
         <input id="set-sens" type="range" min="50" max="200" step="5" value="${Math.round(Settings.sens * 100)}" />
+        <button class="chip" id="set-sens-up" aria-label="বাড়াও">+</button>
         <b id="set-sens-val">${Math.round(Settings.sens * 100)}%</b>
       </div>
-      <p class="rules">সংবেদনশীলতা বেশি হলে নিশানা দ্রুত ঘোরে।</p>`, (m) => {
+      <p class="rules">সংবেদনশীলতা বেশি হলে নিশানা দ্রুত ঘোরে।</p>
+      ${inMatch ? '<button class="btn alt" id="set-leave" style="margin-top:14px;width:100%;font-size:22px">গেম থেকে বের হও</button>' : ''}`, (m) => {
       const sb = m.querySelector('#set-sound');
       sb.addEventListener('click', () => {
         Settings.muted = !Settings.muted;
@@ -2679,10 +4278,24 @@
         uiSound();
       });
       const sl = m.querySelector('#set-sens'), sv = m.querySelector('#set-sens-val');
-      sl.addEventListener('input', () => {
-        Settings.sens = Number(sl.value) / 100;
-        sv.textContent = sl.value + '%';
+      const applySens = (v) => {
+        v = Math.max(50, Math.min(200, Math.round((Number(v) || 100) / 5) * 5));
+        sl.value = String(v);
+        Settings.sens = v / 100;
+        sv.textContent = v + '%';
         saveProfile();
+      };
+      sl.addEventListener('input', () => applySens(sl.value));
+      m.querySelector('#set-sens-down').addEventListener('click', () => { applySens(Number(sl.value) - 10); uiSound(); });
+      m.querySelector('#set-sens-up').addEventListener('click', () => { applySens(Number(sl.value) + 10); uiSound(); });
+      const lv = m.querySelector('#set-leave');
+      if (lv) lv.addEventListener('click', () => {
+        m.className = 'modal hidden';
+        Sound.setJet(false);
+        mouse.down = false;
+        mouse.prevDown = false;
+        uiSound();
+        showMenu();
       });
     });
   }
@@ -2690,7 +4303,7 @@
   function openCredits() {
     openModal('ক্রেডিট', `
       <div class="credit-text">
-        <p><b>গুলিমার</b> — একটি দেশি জেটপ্যাক শুটার। ছাদ, লঞ্চ, সুন্দরবন আর রিকশা-আর্টের গল্প।</p>
+        <p><b>গুলিমার</b> — একটি দেশি জেটপ্যাক শুটার। ঢাকার ছাদ, সুন্দরবন, বরফের হাওর আর চাঁদের পাহাড় — চারটা খোলামেলা ম্যাপ, ১০টা দেশি হাতিয়ার, বোমার সাথে গ্যাসের পাদ, হাতিয়ারভেদে 1x–7x জুম আর দুরন্ত বট।</p>
         <p>কোড, আঁকা, শব্দ: সব Canvas আর WebAudio দিয়ে নিজে বানানো। কোনো ছবি বা অডিও ফাইল নেই।</p>
         <p>ফন্ট: Hind Siliguri (বাংলা ও ইংরেজি, লোকাল ফাইল)।</p>
         <p>খেলার জন্য ধন্যবাদ!</p>
@@ -2722,17 +4335,23 @@
     }
   }
 
+  function menuRulesText() {
+    return bnDigits(Settings.matchMinutes) + ' মিনিটের ম্যাচ · সবচেয়ে বেশি কিল যে করবে, সে-ই জিতবে।';
+  }
+
   function showMenu() {
     state = null;
     selectOpen = false;
     cancelAnimationFrame(PV.raf);
     clearTimeout(selCloseTimer);
     Sound.muted = Settings.muted;
+    const timeOpts = MATCH_MINUTES.map((n) => `<option value="${n}"${n === Settings.matchMinutes ? ' selected' : ''}>${bnDigits(n)} মিনিট</option>`).join('');
     const cards = MAPS.map((m) => `
       <button class="map-card ${m.id === selectedMap.id ? 'sel' : ''}" data-map="${m.id}">
         <canvas class="mthumb" width="320" height="180" data-thumb="${m.id}"></canvas>
         <span class="mname">${escapeHtml(m.name)}</span>
         <span class="msub">${escapeHtml(m.sub)}</span>
+        ${bestFor(m.id) ? `<span class="mbest">সেরা: ${bnDigits(bestFor(m.id).kills)} কিল</span>` : ''}
       </button>`).join('');
     const botChips = [2, 3, 4].map((n) => `
       <button class="chip ${n === Settings.bots ? 'on' : ''}" data-bots="${n}">${n}</button>`).join('');
@@ -2758,8 +4377,12 @@
               <button class="chip" data-mode="lan" disabled title="LAN শীঘ্রই আসছে">LAN <small>শীঘ্রই</small></button>
             </div>
           </div>
+          <div class="field field-time">
+            <label class="flabel" for="time-pick">ম্যাচের সময়</label>
+            <select id="time-pick" class="tsel" aria-label="ম্যাচের সময়">${timeOpts}</select>
+          </div>
         </div>
-        <p class="rules">৫ মিনিটের ম্যাচ · সবচেয়ে বেশি কিল যে করবে, সে-ই জিতবে।</p>
+        <p class="rules" id="menu-rules">${menuRulesText()}</p>
         <div class="actions">
           <button class="btn" id="start-btn">খেলা শুরু</button>
           <button class="ibtn" id="help-btn" title="কীভাবে খেলবে" aria-label="কীভাবে খেলবে">?</button>
@@ -2776,7 +4399,7 @@
     document.querySelectorAll('#map-pick .map-card').forEach((c) => {
       c.addEventListener('click', () => {
         uiSound();
-        selectedMap = MAPS.find((m) => m.id === c.dataset.map) || DHAKA;
+        selectedMap = MAPS.find((m) => m.id === c.dataset.map) || MAPS[0];
         document.querySelectorAll('#map-pick .map-card').forEach((x) => x.classList.toggle('sel', x === c));
       });
     });
@@ -2787,6 +4410,15 @@
         saveProfile();
         document.querySelectorAll('#bot-pick .chip').forEach((x) => x.classList.toggle('on', x === b));
       });
+    });
+    const tp = document.getElementById('time-pick');
+    if (tp) tp.addEventListener('change', () => {
+      const n = Number(tp.value);
+      Settings.matchMinutes = MATCH_MINUTES.includes(n) ? n : MATCH_MINUTES_DEFAULT;
+      saveProfile();
+      const mr = document.getElementById('menu-rules');
+      if (mr) mr.textContent = menuRulesText();
+      uiSound();
     });
     document.getElementById('help-btn').addEventListener('click', () => { uiSound(); openHelp(); });
     document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
@@ -2856,6 +4488,7 @@
       b.type = 'button';
       b.className = 'ccell' + (def.id === selId ? ' sel' : '');
       b.dataset.id = def.id;
+      b.title = (def.tagline || '') + '  ·  হাতের অস্ত্র: ' + (def.melee ? def.melee.nameBn : '');
       b.appendChild(portraitCanvas(def, 64));
       const nm = document.createElement('span');
       nm.className = 'cname';
@@ -3128,6 +4761,8 @@
     showChip(false);
     const sorted = [...state.fighters].sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
     const top = sorted[0];
+    const pf = state.fighters.find((f) => f.isPlayer);
+    if (pf) updateBest((state.map || map).id, pf.kills);
     overlayBody.innerHTML = `
       <div class="panel">
         <div class="title-bn" style="font-size:44px">খেলা শেষ</div>
@@ -3173,7 +4808,11 @@
     overlay.classList.add('hidden');
     showChip(false);
     uiSound();
-    newMatch(selectedMap);
+    showLoading('তৈরি হচ্ছে…');
+    setTimeout(() => {
+      newMatch(selectedMap);
+      hideLoading();
+    }, 50);
   }
 
   function endMatch() {
@@ -3195,8 +4834,14 @@
 
   // Small read-only handle for debugging and automated checks.
   window.guliDebug = {
-    state: () => state, PV, Settings, charById, CHARACTERS,
+    state: () => state, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
+    WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
+    zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
+    menuRulesText, openHelp, openCredits, showMenu, newMatch,
+    damage, kill, explode, fire, throwGrenade, respawn,
+    nav: () => NAV, nodeAtFighter, destNodeFor, pickLoot, navPathTo, findEdge, buildNav,
     tick: (dt) => { updatePreview(dt); drawPreviewFrame(); },
+    sim: (dt, n) => { for (let i = 0; i < (n || 1); i++) update(dt); },
     step: (dt, n) => { for (let i = 0; i < (n || 1); i++) { update(dt); render(); } },
   };
 
