@@ -16,7 +16,7 @@
       maps.forEach((m,i)=>m.solids.forEach((b,j)=>Object.assign(window.GULI_MAPS[i].blocks[j],b)));
     } catch { /* Original blocks remain in use. */ }
   }
-  await load('js/online-scene.js?v=3');
-  await load('js/game.js?v=34');
+  await load('js/online-scene.js?v=5');
+  await load('js/game.js?v=36');
   await load('js/control-layout.js?v=2');
 })();

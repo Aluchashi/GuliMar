@@ -1,10 +1,23 @@
 /* Online match scene adapter. The existing map renderer and movement step
    remain in game.js. Movement, aim and animation run on the client; combat
-   results (damage, death, pickups) come from the server through MotionView. */
+   results (damage, death, pickups) come from the server through MotionView.
+
+   This version reuses game.js's REAL character rig (drawCharacter / makeRig /
+   updateRig) and its REAL HUD card system (panel / label / drawWeaponBadge /
+   drawNadeIcon) instead of a separate hand-rolled placeholder renderer, so
+   online matches look like offline matches. */
 globalThis.createGuliOnlineScene=function(ctx) {
   const {getState,setState,setMap,setWorld,maps,character,step,keys,touch,isTouch,
-    resetInput,resume,syncPause,camera,effects,clamp,canvas,viewSize,drawLabel,mouse,mouseMoved,play,bn}=ctx;
+    resetInput,resume,syncPause,camera,effects,clamp,canvas,viewSize,label,mouse,mouseMoved,play,bn,
+    // Shared rendering pulled in from game.js so online + offline look identical.
+    PAL,FONT_DISP,FONT_BODY,panel,roundRect,
+    drawCharacter,makeRig,updateRig,rigSprings,portraitCanvas,
+    drawWeaponBadge,drawNadeIcon,GRENADES,bnDigits,charById}=ctx;
   const W=30,HH=46;
+  const INK=PAL.ink,CREAM=PAL.cream,YEL=PAL.yellow,GRN=PAL.green,GRNL=PAL.greenLt,RED=PAL.red,REDD=PAL.redDk,BLUE=PAL.blue;
+  const disp=(px)=>'800 '+px+'px '+FONT_DISP;
+  const font=(px)=>'700 '+px+'px '+FONT_BODY;
+
   function start(info,youId,view) {
     const map=maps.find(m=>m.id===info.mapId),me=info.players.find(p=>p.id===youId);
     if(!map || !me) return false;
@@ -14,7 +27,9 @@ globalThis.createGuliOnlineScene=function(ctx) {
     const def=character(me.characterId);
     const player={x:me.x,y:me.y,vx:0,vy:0,w:W,h:HH,isPlayer:true,dead:false,
       charId:me.characterId,color:def.colors.primary,name:me.name,team:me.team,aim:0,
-      fuel:100,fuelWait:0,grounded:false,jetting:false,zip:null,zipCd:0,spikeCd:0,left:false};
+      fuel:100,fuelWait:0,grounded:false,jetting:false,zip:null,zipCd:0,spikeCd:0,left:false,
+      // Real character rig state, same shape game.js uses for every fighter.
+      rig:makeRig(),hitFlash:0,meleeSwing:0,bubble:null};
     const online={info,view,sendTime:0,active:false,fadeUntil:0};
     const state={online,player,fighters:[player],map,camera:{x:0,y:0},effects:[],
       elapsed:0,shake:0,zoom:1,zoomTarget:4,over:false,countdown:0,goT:0};
@@ -70,48 +85,72 @@ globalThis.createGuliOnlineScene=function(ctx) {
         p.jetting=false;p.vx=0;p.vy=0;
       }
     }
+    // Keep the player's cosmetic rig animating (blink, jet flame, cloth sway, melee swing)
+    // the same way game.js does for every fighter, online or off.
+    if(p.hitFlash>0) p.hitFlash=Math.max(0,p.hitFlash-dt);
+    if(p.meleeSwing>0) p.meleeSwing=Math.max(0,p.meleeSwing-dt);
+    if(p.bubble) { p.bubble.t+=dt; if(p.bubble.t>=1.5) p.bubble=null; }
+    updateRig(p,dt,character(p.charId));
     o.sendTime+=dt;
     const interval=!self.dead && (Math.abs(p.vx)>1 || Math.abs(p.vy)>1 || p.jetting) ? .05 : .2;
     if(o.sendTime>=interval) {o.sendTime%=interval;v.sendLocal(p);}
     camera(dt);
   }
-  function avatar(p,alpha,hp,protect,carrying) {
-    const c=character(p.charId||p.characterId).colors;
+  // Minimal rig-state shim for remote avatars: they don't run physics locally,
+  // so we fake just enough (anim name + run phase + a persistent rig object)
+  // for drawCharacter() to render them with the exact same art as the player.
+  const remoteRigs=new Map();
+  function remoteRig(r) {
+    let rg=remoteRigs.get(r.slot);
+    if(!rg) { rg=makeRig(); remoteRigs.set(r.slot,rg); }
+    const dt=1/60;
+    const f=r.f|0, grounded=!!(f&2), jetting=!!(f&4);
+    rg.t+=dt;rg.blinkT-=dt;
+    if(rg.blinkT<=0) {rg.blink=0.13;rg.blinkT=2.2+Math.random()*2.8;}
+    if(rg.blink>0) rg.blink-=dt;
+    if(rg.flash>0) rg.flash=Math.max(0,rg.flash-dt);
+    if(rg.recoil>0) rg.recoil=Math.max(0,rg.recoil-dt*10);
+    let anim='idle';
+    if(r.dead) anim='death';
+    else if(jetting) anim='fly';
+    else if(!grounded) anim='jump';
+    else if(Math.abs(r.vx||0)>45) anim='run';
+    rg.anim=anim;
+    if(anim==='death') rg.deadT=(rg.deadT||0)+dt; else rg.deadT=0;
+    if(anim==='run') rg.runPh+=dt*(7+9*Math.min(1,Math.abs(r.vx||0)/250));
+    else rg.runPh+=dt*1.5;
+    rigSprings(rg,dt,character(r.charId||r.characterId),
+      clamp(-(r.vx||0)/330,-1,1), clamp((r.vy||0)/700,-1,1), jetting?1:0);
+    return rg;
+  }
+  function avatar(p,alpha,hp,protect,carrying,weaponKey) {
+    const def=character(p.charId||p.characterId);
+    const zoom=1;
+    canvas.save();
+    canvas.globalAlpha=alpha;
     if(carrying) {
-      // Glowing marker so the flag carrier is visible to everybody.
       const g=canvas.createRadialGradient(p.x,p.y-4,4,p.x,p.y-4,52);
       g.addColorStop(0,'rgba(255,201,60,0.75)');g.addColorStop(1,'rgba(255,201,60,0)');
       canvas.fillStyle=g;canvas.beginPath();canvas.arc(p.x,p.y-4,52,0,Math.PI*2);canvas.fill();
     }
-    canvas.save();canvas.globalAlpha=alpha;canvas.translate(p.x,p.y);
-    const left=p.left??!!(p.f&1),jet=p.jetting??!!(p.f&4);
-    if(p.team) {
-      canvas.strokeStyle=p.team==='blue'?'#1fa9e0':'#f42a41';canvas.lineWidth=4;
-      canvas.beginPath();canvas.ellipse(0,24,20,5,0,0,Math.PI*2);canvas.stroke();
-    }
-    if(jet) {
-      canvas.fillStyle='#ffc93c';canvas.beginPath();canvas.moveTo(-9,14);canvas.lineTo(0,38);canvas.lineTo(9,14);canvas.fill();
-    }
-    canvas.scale(left?-1:1,1);
-    canvas.lineWidth=3;canvas.strokeStyle='#0b2a24';
-    canvas.fillStyle=c.secondary;canvas.fillRect(-11,8,9,15);canvas.strokeRect(-11,8,9,15);
-    canvas.fillRect(2,8,9,15);canvas.strokeRect(2,8,9,15);
-    canvas.fillStyle=c.primary;canvas.beginPath();canvas.roundRect(-13,-11,26,25,5);canvas.fill();canvas.stroke();
-    canvas.fillStyle=c.skin;canvas.beginPath();canvas.arc(0,-18,12,0,Math.PI*2);canvas.fill();canvas.stroke();
-    canvas.fillStyle=c.accent;canvas.fillRect(-12,-25,24,5);
-    canvas.restore();canvas.save();canvas.globalAlpha=alpha;
+    const left=p.isPlayer?p.left:!!((p.f|0)&1);
+    const aim=p.isPlayer?p.aim:(left?Math.PI:0);
+    const ringCol=p.team?(p.team==='blue'?BLUE:RED):(p.isPlayer?BLUE:RED);
+    drawCharacter(canvas,def,p.isPlayer?p.rig:remoteRig(p),p.x,p.y+HH/2,aim,zoom,ringCol,weaponKey||'gulel');
+    canvas.globalAlpha=alpha;
     if(protect) {
       canvas.strokeStyle='rgba(120,220,255,0.85)';canvas.lineWidth=3;
       canvas.beginPath();canvas.arc(p.x,p.y-4,34,0,Math.PI*2);canvas.stroke();
     }
     if(!p.isPlayer) {
-      drawLabel(p.name,p.x,p.y-43,'700 15px sans-serif','#fff4dc','#0b2a24',4,'center');
+      label(p.name,p.x,p.y-43,font(15),CREAM,INK,4,'center');
       if(hp!==undefined && hp<100) {
-        canvas.fillStyle='#0b2a24';canvas.fillRect(p.x-22,p.y-62,44,6);
-        canvas.fillStyle=hp>50?'#7bd93a':hp>25?'#ffc93c':'#f42a41';canvas.fillRect(p.x-21,p.y-61,42*hp/100,4);
+        canvas.fillStyle=INK;canvas.fillRect(p.x-22,p.y-62,44,6);
+        canvas.fillStyle=hp>50?GRNL:hp>25?YEL:RED;canvas.fillRect(p.x-21,p.y-61,42*hp/100,4);
       }
     }
     canvas.restore();
+    canvas.globalAlpha=1;
   }
   function drawPickups(s) {
     const t=(s.elapsed||0);
@@ -120,12 +159,12 @@ globalThis.createGuliOnlineScene=function(ctx) {
       const bob=Math.sin(t*2.4+pk.x*0.01)*3;
       canvas.save();canvas.translate(pk.x,pk.y+bob);
       const col=pk.type==='health'?'#0b8f6a':pk.type==='fuel'?'#f59e0b':'#1fa9e0';
-      canvas.fillStyle='rgba(255,244,220,0.92)';canvas.strokeStyle='#0b2a24';canvas.lineWidth=2.5;
+      canvas.fillStyle='rgba(255,244,220,0.92)';canvas.strokeStyle=INK;canvas.lineWidth=2.5;
       canvas.beginPath();canvas.roundRect(-15,-15,30,30,7);canvas.fill();canvas.stroke();
       canvas.fillStyle=col;
       if(pk.type==='health') {canvas.fillRect(-9,-3,18,6);canvas.fillRect(-3,-9,6,18);}
       else if(pk.type==='fuel') {canvas.beginPath();canvas.roundRect(-6,-9,12,18,3);canvas.fill();canvas.fillRect(-2,-12,4,4);}
-      else {canvas.beginPath();canvas.arc(0,0,8,0,Math.PI*2);canvas.fill();canvas.fillStyle='#fff4dc';canvas.fillRect(-2,-5,4,10);canvas.fillRect(-5,-2,10,4);}
+      else {canvas.beginPath();canvas.arc(0,0,8,0,Math.PI*2);canvas.fill();canvas.fillStyle=CREAM;canvas.fillRect(-2,-5,4,10);canvas.fillRect(-5,-2,10,4);}
       canvas.restore();
     }
   }
@@ -133,7 +172,7 @@ globalThis.createGuliOnlineScene=function(ctx) {
     const v=s.online.view;
     for(const b of v.bullets) {
       const def=(window.GULI_WEAPONS?.WEAPONS||{})[b.w]||{};
-      const col=def.color||'#ffc93c';
+      const col=def.color||YEL;
       if(b.kind==='flame') {
         canvas.globalAlpha=0.75;canvas.fillStyle=col;
         canvas.beginPath();canvas.arc(b.x,b.y,7,0,Math.PI*2);canvas.fill();canvas.globalAlpha=1;continue;
@@ -144,9 +183,9 @@ globalThis.createGuliOnlineScene=function(ctx) {
     }
     for(const n of v.nades) {
       canvas.save();canvas.translate(n.x,n.y);canvas.rotate(n.spin);
-      canvas.fillStyle=n.ty==='paad'?'#7bd93a':'#f42a41';canvas.strokeStyle='#0b2a24';canvas.lineWidth=2.5;
+      canvas.fillStyle=n.ty==='paad'?'#7bd93a':RED;canvas.strokeStyle=INK;canvas.lineWidth=2.5;
       canvas.beginPath();canvas.arc(0,0,9,0,Math.PI*2);canvas.fill();canvas.stroke();
-      canvas.fillStyle='#ffc93c';canvas.fillRect(-2,-14,4,6);
+      canvas.fillStyle=YEL;canvas.fillRect(-2,-14,4,6);
       canvas.restore();
     }
   }
@@ -172,12 +211,12 @@ globalThis.createGuliOnlineScene=function(ctx) {
       else if(e.type==='spark') {canvas.globalAlpha=1-k;canvas.fillStyle=e.color;canvas.beginPath();canvas.arc(e.x,e.y,4,0,Math.PI*2);canvas.fill();canvas.globalAlpha=1;}
       else if(e.type==='boom') {
         canvas.globalAlpha=0.85*(1-k);
-        for(const [col,rf] of [['#ffc93c',1],['#ff7a18',0.7],['#f42a41',0.4]]) {
+        for(const [col,rf] of [[YEL,1],['#ff7a18',0.7],[RED,0.4]]) {
           canvas.fillStyle=col;canvas.beginPath();canvas.arc(e.x,e.y,Math.max(1,e.maxR*k*rf),0,Math.PI*2);canvas.fill();
         }
         canvas.globalAlpha=1;
       } else if(e.type==='swing') {
-        canvas.globalAlpha=1-k;canvas.strokeStyle='#fff4dc';canvas.lineWidth=4;
+        canvas.globalAlpha=1-k;canvas.strokeStyle=CREAM;canvas.lineWidth=4;
         canvas.beginPath();canvas.arc(e.x,e.y,60,e.a-0.9+k*0.5,e.a+0.5+k*0.5);canvas.stroke();canvas.globalAlpha=1;
       }
     }
@@ -185,26 +224,28 @@ globalThis.createGuliOnlineScene=function(ctx) {
   // The Bangladesh flag: green field, red circle, on a pole. Base point is the bottom of the pole.
   function drawFlag(x,y,t,scale=1) {
     canvas.save();canvas.translate(x,y);canvas.scale(scale,scale);
-    canvas.strokeStyle='#0b2a24';canvas.lineWidth=4;canvas.lineCap='round';
+    canvas.strokeStyle=INK;canvas.lineWidth=4;canvas.lineCap='round';
     canvas.beginPath();canvas.moveTo(0,0);canvas.lineTo(0,-58);canvas.stroke();
     const wave=Math.sin(t*4)*3;
-    canvas.fillStyle='#006a4e';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+    canvas.fillStyle='#006a4e';canvas.strokeStyle=INK;canvas.lineWidth=3;
     canvas.beginPath();canvas.roundRect(2,-58+wave,46,30,4);canvas.fill();canvas.stroke();
     canvas.fillStyle='#f42a41';canvas.beginPath();canvas.arc(21,-43+wave,9,0,Math.PI*2);canvas.fill();
     canvas.restore();
   }
-  // Preset quick-chat speech bubble above a head.
+  // Preset quick-chat speech bubble above a head — same cream poster-card style
+  // as game.js's death card / HUD panels, not a bare white box.
   function drawBubble(x,y,text,age) {
     const pop=Math.min(1,age*8);
     canvas.save();
-    canvas.font='700 15px Hind Siliguri, Noto Sans Bengali, sans-serif';
+    canvas.font=font(15);
     const tw=canvas.measureText(text).width,bw=tw+22,bh=30;
     const bx=x-bw/2,by=y-bh-10*pop;
     canvas.globalAlpha=Math.max(0,Math.min(1,(1.8-age)/0.3));
-    canvas.fillStyle='#fff4dc';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
-    canvas.beginPath();canvas.roundRect(bx,by,bw,bh,10);canvas.fill();canvas.stroke();
+    canvas.fillStyle=INK;canvas.beginPath();canvas.roundRect(bx,by+3,bw,bh,10);canvas.fill();
+    canvas.fillStyle=CREAM;canvas.beginPath();canvas.roundRect(bx,by,bw,bh,10);canvas.fill();
+    canvas.strokeStyle=INK;canvas.lineWidth=3;canvas.beginPath();canvas.roundRect(bx,by,bw,bh,10);canvas.stroke();
     canvas.beginPath();canvas.moveTo(x-7,by+bh-1);canvas.lineTo(x,by+bh+9);canvas.lineTo(x+7,by+bh-1);canvas.closePath();canvas.fill();canvas.stroke();
-    canvas.fillStyle='#0b2a24';canvas.textAlign='center';canvas.textBaseline='middle';
+    canvas.fillStyle=INK;canvas.textAlign='center';canvas.textBaseline='middle';
     canvas.fillText(text,x,by+bh/2+1);
     canvas.restore();
   }
@@ -222,17 +263,18 @@ globalThis.createGuliOnlineScene=function(ctx) {
     drawBullets(s);
     for(const r of v.avatars()) {
       if(r.dead) continue;
-      avatar(r,r.alpha,r.hp,false,r.carrying);
+      avatar(r,r.alpha,r.hp,false,r.carrying,'gulel');
       if(r.carrying) {
         drawFlag(r.x+14,r.y-6,t,0.9);
-        drawLabel((r.name||'')+' · পতাকা নিয়ে',r.x,r.y-74,'800 15px Hind Siliguri, Noto Sans Bengali, sans-serif','#ffc93c','#0b2a24',4,'center');
+        label((r.name||'')+' · পতাকা নিয়ে',r.x,r.y-74,disp(15),YEL,INK,4,'center');
       }
     }
     if(!self.dead) {
-      avatar(s.player,1,self.hp,now<self.protectUntil,self.carrying);
+      const sl=self.slots[self.idx]||self.slots[0];
+      avatar(s.player,1,self.hp,now<self.protectUntil,self.carrying,sl&&sl.key?sl.key:'gulel');
       if(self.carrying) {
         drawFlag(s.player.x+14,s.player.y-6,t,0.9);
-        drawLabel('তুমি পতাকা নিয়ে আছো',s.player.x,s.player.y-74,'800 15px Hind Siliguri, Noto Sans Bengali, sans-serif','#ffc93c','#0b2a24',4,'center');
+        label('তুমি পতাকা নিয়ে আছো',s.player.x,s.player.y-74,disp(15),YEL,INK,4,'center');
       }
     }
     drawEffects(s);
@@ -247,77 +289,89 @@ globalThis.createGuliOnlineScene=function(ctx) {
   }
   function hud() {
     const s=getState(),v=s.online.view,{w,h}=viewSize(),now=v.now(),self=v.self;
-    const font=(px)=>'700 '+px+'px Hind Siliguri, Noto Sans Bengali, sans-serif';
-    // Kill feed: same wording as offline ("killer মারছে victimকে weapon দিয়ে").
-    // Kill feed starts below the top cards, flag banner and scoreboard.
-    let fy=196;
-    for(const f of v.feed) {
-      const alpha=clamp((2.8-f.t)/0.9,0,1)*0.85;
-      canvas.globalAlpha=alpha;
-      let text,col;
-      if(f.killer!==undefined) {
-        const wn=window.guliDebug?.weaponNameBn?.(f.kind)||'';
-        text=f.killer&&f.victim?f.killer+' মারছে '+f.victim+'কে'+(wn?' '+wn+' দিয়ে':''):(f.victim||'')+' মারা গেল';
-        col=f.ownKill?'#ffc93c':(f.own?'#ff9a9f':'#fff4dc');
-      } else {text=f.text;col=f.color||'#ffc93c';}
-      drawLabel(text,w/2,fy,font(15),col,'#0b2a24',3,'center');
-      fy+=22;
-    }
-    canvas.globalAlpha=1;
-    // Top HUD in the same cream poster-card style as the offline game, scaled like offline.
-    const INK='#0b2a24',CREAM='#fff4dc',YEL='#ffc93c',GRN='#006a4e',GRNL='#0b8f6a',RED='#f42a41',REDD='#b3162a';
-    const disp=(px)=>'800 '+px+'px Hind Siliguri, Noto Sans Bengali, sans-serif';
-    const panel=(x,y,pw,ph,r=14,fill=CREAM)=>{
-      canvas.fillStyle=INK;canvas.beginPath();canvas.roundRect(x,y+4,pw,ph,r);canvas.fill();
-      canvas.fillStyle=fill;canvas.beginPath();canvas.roundRect(x,y,pw,ph,r);canvas.fill();
-      canvas.strokeStyle=INK;canvas.lineWidth=3;canvas.beginPath();canvas.roundRect(x,y,pw,ph,r);canvas.stroke();
-    };
-    const txt=(text,x,y,f,fill,align='left',stroke=0,sw=3)=>drawLabel(text,x,y,f,fill,INK,stroke,align);
-    const info=v.matchInfo,f=v.flag,rows=info?.sc||[];
-    const mine=rows.find(r=>r[0]===v.meSlot);
-    const target=s.online.info.settings.scoreLimit;
-    const teamMode=s.online.info.settings.mode==='team';
-    const slot=self.slots[self.idx],def=slot?.key?(window.GULI_WEAPONS?.WEAPONS||{})[slot.key]:null;
-    const ammo=self.dead?'':def?((now<self.reloadUntil?'রিলোড...':String(slot.mag))+' / '+(slot.reserve===-1?'∞':String(slot.reserve))):'';
+    const cx=w/2,topY=12;
     const num=n=>bn?bn(n):String(n);
     canvas.save();
-    const HS=1.18,cx=w/2,topY=12;
+    // Kill feed: below the left card, left-aligned so it never touches the
+    // centre flag banner or the right-side scoreboard. Same bold-outline look as offline.
+    let fy=146;
+    for(const f2 of v.feed) {
+      const alpha=clamp((2.8-f2.t)/0.9,0,1)*0.9;
+      canvas.globalAlpha=alpha;
+      let text,col;
+      if(f2.killer!==undefined) {
+        const wn=window.guliDebug?.weaponNameBn?.(f2.kind)||'';
+        text=f2.killer&&f2.victim?f2.killer+' মারছে '+f2.victim+'কে'+(wn?' '+wn+' দিয়ে':''):(f2.victim||'')+' মারা গেল';
+        col=f2.ownKill?YEL:(f2.own?'#ff9a9f':CREAM);
+      } else {text=f2.text;col=f2.color||YEL;}
+      label(text,24,fy,font(16),col,INK,3,'left');
+      fy+=24;
+    }
+    canvas.globalAlpha=1;
+
+    const HS=1.18;
     canvas.translate(cx,0);canvas.scale(HS,HS);canvas.translate(-cx,0);
-    // Left card: own life, fuel, weapon and bombs.
+
+    // ---- Left card: own portrait, life, fuel, weapon + bombs (offline's fuel card). ----
     const lc={x:cx-345,y:topY,w:262,h:96};
-    panel(lc.x,lc.y,lc.w,lc.h);
-    txt(self.dead?'তুমি মরে গেছ':s.player.name,lc.x+14,lc.y+18,disp(15),INK);
-    txt((v.net.rtt||0)+' ms',lc.x+lc.w-12,lc.y+18,font(12),GRN,'right');
-    const bar=(x,y,bw,bh,frac,fill)=>{
-      canvas.fillStyle='rgba(11,42,36,0.14)';canvas.beginPath();canvas.roundRect(x,y,bw,bh,Math.min(6,bh/2));canvas.fill();
-      if(frac>0) {canvas.fillStyle=fill;canvas.beginPath();canvas.roundRect(x,y,Math.max(6,bw*frac),bh,Math.min(6,bh/2));canvas.fill();}
-    };
-    const bx0=lc.x+14,bw0=lc.w-28;
-    bar(bx0,lc.y+28,bw0,18,Math.max(0,self.hp)/100,self.hp>50?GRNL:self.hp>25?YEL:RED);
-    txt('প্রাণ',bx0+7,lc.y+37,font(11),CREAM,'left',1,3);
-    txt(num(Math.max(0,Math.ceil(self.hp))),bx0+bw0-7,lc.y+37,disp(13),CREAM,'right',1,3);
-    bar(bx0,lc.y+50,bw0,12,Math.max(0,Math.min(100,s.player.fuel||0))/100,YEL);
-    txt('জ্বালানি',bx0+7,lc.y+56,font(10),INK);
-    txt((def?def.name:'')+(ammo?'  '+ammo:''),bx0,lc.y+80,font(13),INK);
-    txt('বোমা ×'+num(self.nades),bx0+bw0,lc.y+80,font(13),REDD,'right');
-    // Centre card: timer and team scores (or solo score line).
+    panel(lc.x,lc.y,lc.w,lc.h,14);
+    const pdef=charById?charById(self.charId||s.player.charId):character(s.player.charId);
+    const pr=40,pcx=lc.x+10+pr/2,pcy=lc.y+lc.h/2;
+    if(portraitCanvas) {
+      canvas.drawImage(portraitCanvas(pdef,pr),pcx-pr/2,pcy-pr/2,pr,pr);
+      canvas.strokeStyle=INK;canvas.lineWidth=2.5;
+      canvas.beginPath();canvas.arc(pcx,pcy,pr/2,0,Math.PI*2);canvas.stroke();
+    }
+    const bx0=lc.x+56,bw0=lc.x+lc.w-10-bx0;
+    const hpPct=clamp(Math.max(0,self.hp)/100,0,1);
+    canvas.fillStyle='rgba(11,42,36,0.14)';
+    roundRect(bx0,lc.y+7,bw0,19,7);canvas.fill();
+    if(hpPct>0) {
+      canvas.fillStyle=hpPct>0.5?GRNL:hpPct>0.25?YEL:RED;
+      roundRect(bx0,lc.y+7,Math.max(8,bw0*hpPct),19,7);canvas.fill();
+    }
+    label('প্রাণ',bx0+8,lc.y+17,font(12),CREAM,INK,3);
+    label(self.dead?'০':num(Math.max(0,Math.ceil(self.hp))),bx0+bw0-7,lc.y+17,disp(15),CREAM,INK,3,'right');
+    const fuelPct=clamp(Math.max(0,Math.min(100,s.player.fuel||0))/100,0,1);
+    canvas.fillStyle='rgba(11,42,36,0.14)';
+    roundRect(bx0,lc.y+30,bw0,13,5);canvas.fill();
+    if(fuelPct>0) { canvas.fillStyle=YEL; roundRect(bx0,lc.y+30,Math.max(6,bw0*fuelPct),13,5);canvas.fill(); }
+    label('জ্বালানি',bx0+8,lc.y+37,font(11),INK,YEL,0);
+    const slot=self.slots[self.idx]||self.slots[0];
+    const def=slot?.key?(window.GULI_WEAPONS?.WEAPONS||{})[slot.key]:null;
+    const ammo=self.dead?'':def?((now<self.reloadUntil?'রিলোড...':String(slot.mag))+' / '+(slot.reserve===-1?'∞':String(slot.reserve))):'';
+    const wtxt=(def?def.name:'গুলেল')+(ammo?'  '+ammo:'');
+    let wf=13;canvas.font=font(wf);
+    while(wf>9 && canvas.measureText(wtxt).width>bw0-78) {wf--;canvas.font=font(wf);}
+    label(wtxt,bx0,lc.y+57,font(wf),INK,INK,0);
+    label('বোমা ×'+num(self.nades),bx0+bw0,lc.y+57,font(13),REDD,INK,0,'right');
+    label((v.net.rtt||0)+' ms',lc.x+lc.w-12,lc.y+17,font(12),GRN,INK,0,'right');
+
+    // ---- Centre card: timer + score, same card look as offline. ----
     const cc={x:cx-78,y:topY,w:156,h:96};
-    panel(cc.x,cc.y,cc.w,cc.h);
-    if(info) {
-      const remain=Math.max(0,(info.endsAt-now)/1000);
+    panel(cc.x,cc.y,cc.w,cc.h,14);
+    if(v.matchInfo) {
+      const remain=Math.max(0,(v.matchInfo.endsAt-now)/1000);
       const mm=String(Math.floor(remain/60)).padStart(2,'0'),ss=String(Math.floor(remain%60)).padStart(2,'0');
-      txt(info.sudden?'সাডেন ডেথ!':num(mm+':'+ss),cx,cc.y+32,disp(info.sudden?20:30),info.sudden||remain<=30?RED:INK,'center');
-      if(teamMode && info.ts) {
-        txt('নীল '+num(info.ts[0]),cc.x+12,cc.y+70,disp(17),'#127ba8','left');
-        txt('লাল '+num(info.ts[1]),cc.x+cc.w-12,cc.y+70,disp(17),REDD,'right');
-      } else txt('পয়েন্ট '+num(mine?mine[1]:0)+' / '+num(target),cx,cc.y+70,font(14),GRN,'center');
-    } else txt('অপেক্ষা...',cx,cc.y+48,font(16),GRN,'center');
-    // Right card: own score, then a readable top-three scoreboard.
+      label(v.matchInfo.sudden?'সাডেন ডেথ!':num(mm+':'+ss),cx,cc.y+32,disp(v.matchInfo.sudden?20:30),v.matchInfo.sudden||remain<=30?RED:INK,INK,0,'center');
+      const target=s.online.info.settings.scoreLimit;
+      const teamMode=s.online.info.settings.mode==='team';
+      if(teamMode && v.matchInfo.ts) {
+        label('নীল '+num(v.matchInfo.ts[0]),cc.x+12,cc.y+70,disp(17),'#127ba8',CREAM,0,'left');
+        label('লাল '+num(v.matchInfo.ts[1]),cc.x+cc.w-12,cc.y+70,disp(17),REDD,CREAM,0,'right');
+      } else label('পয়েন্ট '+num(mineOf(v,s,v.meSlot))+' / '+num(target),cx,cc.y+70,font(14),GRN,CREAM,0,'center');
+    } else label('অপেক্ষা...',cx,cc.y+48,font(16),GRN,CREAM,0,'center');
+
+    // ---- Right card: own score + readable top-three scoreboard. ----
     const rc={x:cx+83,y:topY,w:262,h:96};
-    panel(rc.x,rc.y,rc.w,rc.h);
-    txt(teamMode?'আমার অবদান':'আমার পয়েন্ট',rc.x+14,rc.y+20,font(13),GRN);
-    txt(num(mine?mine[1]:0),rc.x+14,rc.y+52,disp(32),REDD);
-    txt('/ '+num(target),rc.x+rc.w-14,rc.y+58,disp(18),INK,'right');
+    panel(rc.x,rc.y,rc.w,rc.h,14);
+    const teamMode=s.online.info.settings.mode==='team';
+    const target=s.online.info.settings.scoreLimit;
+    const ownScore=mineOf(v,s,v.meSlot);
+    label(teamMode?'আমার অবদান':'আমার পয়েন্ট',rc.x+14,rc.y+20,font(13),GRN,INK,0);
+    label(num(ownScore),rc.x+14,rc.y+52,disp(32),REDD,INK,0);
+    label('/ '+num(target),rc.x+rc.w-14,rc.y+58,disp(18),INK,INK,0,'right');
+    const rows=(v.matchInfo&&v.matchInfo.sc)||[];
     const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]||b[3]-a[3]).slice(0,3);
     if(top.length) {
       const lb={x:rc.x,y:topY+158,w:rc.w,h:14+top.length*26};
@@ -325,27 +379,31 @@ globalThis.createGuliOnlineScene=function(ctx) {
       top.forEach((r,i)=>{
         const y=lb.y+20+i*26,isMe=r[0]===v.meSlot;
         if(isMe) {canvas.fillStyle=YEL;canvas.beginPath();canvas.roundRect(lb.x+8,y-11,lb.w-16,22,7);canvas.fill();}
-        txt(num(i+1)+'.',lb.x+18,y,disp(14),INK);
-        txt(v.names.get(r[0])||'',lb.x+44,y,font(14),isMe?INK:GRN);
-        txt(num(r[1]),lb.x+lb.w-16,y,disp(15),isMe?INK:REDD,'right');
+        label(num(i+1)+'.',lb.x+18,y,disp(14),INK,INK,0);
+        label(v.names.get(r[0])||'',lb.x+44,y,font(14),isMe?INK:GRN,INK,0);
+        label(num(r[1]),lb.x+lb.w-16,y,disp(15),isMe?INK:REDD,INK,0,'right');
       });
     }
-    // Flag banner under the timer: clear who carries the flag.
+
+    // ---- Flag banner under the timer. ----
+    const f=v.flag;
     let banner,fill=CREAM;
     if(f.st===1) {banner='পতাকা নিয়েছে: '+(v.names.get(f.by)||'');fill=YEL;}
     else if(f.st===2) {banner='পতাকা পড়ে আছে · '+num(Math.max(0,Math.ceil((f.at-now)/1000)))+' সে.';fill=YEL;}
     else banner='পতাকা ঘরে আছে';
     const bannerY=topY+106,bh2=40;
     canvas.font=disp(19);
-    const tw=canvas.measureText(banner).width+72;
-    panel(cx-tw/2,bannerY,tw,bh2,12,fill);
-    drawFlag(cx-tw/2+26,bannerY+32,s.elapsed,0.45);
-    txt(banner,cx-tw/2+46,bannerY+bh2/2+1,disp(19),INK);
+    const tw2=canvas.measureText(banner).width+72;
+    panel(cx-tw2/2,bannerY,tw2,bh2,12,fill);
+    drawFlag(cx-tw2/2+26,bannerY+37,s.elapsed,0.45);
+    label(banner,cx-tw2/2+46,bannerY+bh2/2+1,disp(19),INK,INK,0);
     canvas.restore();
+
+    const info=v.matchInfo;
     // Arrow towards the flag (hidden while you carry it).
     if(info && !(f.st===1 && f.by===v.meSlot) && (f.st!==1 || v.avatars().some(a=>a.slot===f.by))) {
       let fx=f.x,fy=f.y;
-      if(f.st===1) {const a=v.avatars().find(r=>r.slot===f.by);fx=a.x;fy=a.y-30;}
+      if(f.st===1) {const a=v.avatars().find(r=>r.slot===f.by);if(a) {fx=a.x;fy=a.y-30;}}
       const z=s.zoom||1;
       const sx=(fx-s.camera.x)*z,sy=(fy-s.camera.y)*z;
       const inView=sx>50 && sx<w-50 && sy>50 && sy<h-50;
@@ -357,14 +415,14 @@ globalThis.createGuliOnlineScene=function(ctx) {
         ax=w/2+dx*k;ay=h/2+dy*k;ang=Math.atan2(dy,dx);
       }
       canvas.save();canvas.translate(ax,ay);canvas.rotate(ang);
-      canvas.fillStyle='#ffc93c';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+      canvas.fillStyle=YEL;canvas.strokeStyle=INK;canvas.lineWidth=3;
       canvas.beginPath();canvas.moveTo(14,0);canvas.lineTo(-8,-10);canvas.lineTo(-8,10);canvas.closePath();canvas.fill();canvas.stroke();
       canvas.restore();
     }
     // Hit marker.
     if(self.hitmark) {
       const k=self.hitmark, a=clamp(k.t/0.2,0,1);
-      canvas.strokeStyle=k.kill?'#f42a41':'#fff4dc';canvas.lineWidth=3;canvas.globalAlpha=a;
+      canvas.strokeStyle=k.kill?RED:CREAM;canvas.lineWidth=3;canvas.globalAlpha=a;
       for(const [dx,dy] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
         canvas.beginPath();canvas.moveTo(w/2+dx*10,h/2+dy*10);canvas.lineTo(w/2+dx*20,h/2+dy*20);canvas.stroke();
       }
@@ -373,16 +431,27 @@ globalThis.createGuliOnlineScene=function(ctx) {
     // Hurt flash.
     const hurt=v.effects.find(e=>e.type==='hurt');
     if(hurt) {canvas.fillStyle='rgba(244,42,65,'+(0.22*(1-hurt.t/hurt.life)).toFixed(3)+')';canvas.fillRect(0,0,w,h);}
-    // Death card with respawn countdown.
+    // Death card, drawn at native scale so it matches offline's centred death card.
     if(self.dead) {
-      const cw=400,ch=114,cx0=w/2-cw/2,cy0=h/2-120;
-      canvas.fillStyle='rgba(255,244,220,0.95)';canvas.strokeStyle='#0b2a24';canvas.lineWidth=4;
-      canvas.beginPath();canvas.roundRect(cx0,cy0,cw,ch,18);canvas.fill();canvas.stroke();
-      drawLabel('তুমি মরে গেছ!',w/2,cy0+30,font(28),'#b3162a','#0b2a24',0,'center');
+      const cw=400,ch=120,cx0=w/2-cw/2,cy0=h/2-130;
+      panel(cx0,cy0,cw,ch,18);
+      label('তুমি মরে গেছ!',w/2,cy0+30,disp(30),REDD,INK,0,'center');
+      label('আবার যুদ্ধে ফিরছি...',w/2,cy0+62,font(18),INK,INK,0,'center');
       const secs=Math.max(0,(self.respawnAt-now)/1000);
-      drawLabel('ফিরে আসছি '+(bn?bn(secs.toFixed(1)):secs.toFixed(1))+' সেকেন্ডে',w/2,cy0+66,font(18),'#0b2a24','#0b2a24',0,'center');
+      label('ফিরে আসছি '+(bn?bn(secs.toFixed(1)):secs.toFixed(1))+' সেকেন্ডে',w/2,cy0+86,font(14),'#1f4d3f',CREAM,3,'center');
+      const bw3=280,bx3=w/2-bw3/2,by3=cy0+98;
+      canvas.fillStyle='rgba(11,42,36,0.14)';roundRect(bx3,by3,bw3,8,4);canvas.fill();
+      const q=clamp(1-secs/2.5,0,1);
+      canvas.fillStyle=RED;roundRect(bx3,by3,Math.max(6,bw3*q),8,4);canvas.fill();
+      canvas.strokeStyle=INK;canvas.lineWidth=2;roundRect(bx3,by3,bw3,8,4);canvas.stroke();
     }
-    if(now<s.online.info.startAt) drawLabel(String(Math.ceil((s.online.info.startAt-now)/1000)),w/2,h/2,font(100),'#ffc93c','#0b2a24',8,'center');
+    if(now<s.online.info.startAt) label(String(Math.ceil((s.online.info.startAt-now)/1000)),w/2,h/2,disp(100),YEL,INK,8,'center');
+  }
+  // Own score from the scoreboard rows, matched by slot.
+  function mineOf(v,s,slot) {
+    const rows=(v.matchInfo&&v.matchInfo.sc)||[];
+    const r=rows.find(x=>x[0]===slot);
+    return r?r[1]:0;
   }
   function place(msg) {
     const s=getState();if(!s?.online) return;
@@ -396,16 +465,16 @@ globalThis.createGuliOnlineScene=function(ctx) {
     if(code==='KeyG'||code==='KeyE') v.throwNade(p,v.self.nadeType||'bomaa');
     else if(code==='KeyR') v.reload();
     else if(code==='KeyQ') v.switchSlot(v.self.idx===0?1:0);
-    else if(code==='KeyF'||code==='KeyV') v.melee(p);
+    else if(code==='KeyF'||code==='KeyV') {v.melee(p);p.meleeSwing=0.18;p.rig.meleeP=0;}
   }
   function action(k) {
     const s=getState();if(!s?.online) return;
     const v=s.online.view,p=s.player;
     if(k==='nade') v.throwNade(p,v.self.nadeType||'bomaa');
-    else if(k==='melee') v.melee(p);
+    else if(k==='melee') {v.melee(p);p.meleeSwing=0.18;p.rig.meleeP=0;}
     else if(k==='reload') v.reload();
     else if(k==='switch') v.switchSlot(v.self.idx===0?1:0);
   }
-  function stop() {document.body.classList.remove('online-scene');}
+  function stop() {document.body.classList.remove('online-scene');remoteRigs.clear();}
   return {start,update,draw,hud,place,key,action,stop};
 };

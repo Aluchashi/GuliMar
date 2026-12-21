@@ -143,7 +143,7 @@ function toast(text) {
 function portrait(id) {
   const wrap=el('span',undefined,'on-portrait');
   const def=window.GULI_CHARACTERS?.find(c=>c.id===id);
-  if(def && window.guliDebug?.portraitCanvas) wrap.append(window.guliDebug.portraitCanvas(def,48));
+  if(def && window.guliDebug?.portraitCanvas) wrap.append(window.guliDebug.portraitCanvas(def,48,true));
   else {wrap.textContent=(def?.nameBn||'দুর্জয়').slice(0,2);wrap.style.background=def?.colors?.primary||'#006a4e';}
   return wrap;
 }

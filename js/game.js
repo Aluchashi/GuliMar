@@ -3449,7 +3449,11 @@
   }
 
   // ---------- Head + headwear (also used for portraits) ----------
-  function drawHeadAndHat(c, def, t, blink, slack, flash) {
+  function drawHeadAndHat(c, def, t, blink, slack, flash, portrait = false) {
+    if (def.appearance && window.GuliCharacterArt) {
+      window.GuliCharacterArt.head(c, def, t, blink, slack, flash, portrait);
+      return;
+    }
     const col = def.colors, ink = PAL.ink;
     const P = flash ? '#ffffff' : col.primary, S = flash ? '#ffffff' : col.skin;
     const AC = flash ? '#ffffff' : col.accent, SE = flash ? '#ffffff' : col.secondary;
@@ -3730,6 +3734,9 @@
         rrPath(c, -7.5 - 0.9, hipY - 3.2, 16.8, 6, 2.4); fillStroke(c, SE, ink, 1.4);
         // chest accent
         c.fillStyle = AC; c.beginPath(); c.arc(2.6, shY + 4.6, 1.3, 0, Math.PI * 2); c.fill();
+        if (def.appearance && window.GuliCharacterArt) {
+          window.GuliCharacterArt.torso(c, def, shY, hipY, flash);
+        }
       } else if (part === 'head') {
         c.save(); c.translate(0, headY); c.rotate(tilt);
         drawHeadAndHat(c, def, t, r.blink, sl[0], flash);
@@ -3738,6 +3745,9 @@
         limb(c, hipFx, hipY, kFx, kFy, 5.4, SE, ink);
         limb(c, kFx, kFy, fFx, fFy, 4.8, SE, ink);
         limb(c, fFx - 0.6, fFy, fFx + 3.6, fFy, 2.8, SHOE, ink);
+        if (def.appearance && window.GuliCharacterArt) {
+          window.GuliCharacterArt.leg(c, def, hipFx, hipY, kFx, kFy, fFx, fFy, flash);
+        }
       } else if (part === 'armFront') {
         limb(c, shX, shY, eFx, eFy, 4.2, P, ink);
         limb(c, eFx, eFy, hFx, hFy, 3.5, SK, ink);
@@ -3765,10 +3775,16 @@
 
   // ---------- Cached head portraits (HUD, kill feed, grid, results) ----------
   const portraitCache = new Map();
-  function portraitCanvas(def, size) {
+  function copyPortrait(source) {
+    const copy = document.createElement('canvas');
+    copy.width = source.width; copy.height = source.height;
+    copy.getContext('2d').drawImage(source, 0, 0);
+    return copy;
+  }
+  function portraitCanvas(def, size, fresh = false) {
     const key = def.id + ':' + size;
     let cv = portraitCache.get(key);
-    if (cv) return cv;
+    if (cv) return fresh ? copyPortrait(cv) : cv;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     cv = document.createElement('canvas');
     cv.width = Math.round(size * dpr);
@@ -3782,10 +3798,10 @@
     c.translate(size / 2, size * 0.56);
     const s = size / 25;
     c.scale(s, s);
-    drawHeadAndHat(c, def, 0, 0, 0, false);
+    drawHeadAndHat(c, def, 0, 0, 0, false, true);
     c.restore();
     portraitCache.set(key, cv);
-    return cv;
+    return fresh ? copyPortrait(cv) : cv;
   }
 
   function drawFighter(f) {
@@ -4783,7 +4799,7 @@
         chipEl.addEventListener('click', () => { uiSound(); openSelect(); });
       }
       chipEl.textContent = '';
-      chipEl.appendChild(portraitCanvas(charById(Settings.character), 40));
+    chipEl.appendChild(portraitCanvas(charById(Settings.character), 40, true));
       const nm = document.createElement('span');
       nm.id = 'chip-name';
       nm.textContent = Settings.name;
@@ -4845,7 +4861,7 @@
   function syncAvatar() {
     const def = charById(homeCharId);
     const host = document.getElementById('ac-port');
-    if (host) { host.textContent = ''; host.appendChild(portraitCanvas(def, 64)); }
+    if (host) { host.textContent = ''; host.appendChild(portraitCanvas(def, 64, true)); }
     const nm = document.getElementById('ac-charname');
     if (nm) nm.textContent = def.nameBn;
   }
@@ -5175,6 +5191,8 @@
             <div class="info-card">
               <div class="info-name" id="info-name"></div>
               <div class="info-tag" id="info-tag"></div>
+              <div class="character-trait" id="character-trait"></div>
+              <button class="btn alt sm" id="character-story-open" type="button">পরিচয় ও গল্প</button>
               <div class="info-melee"><canvas id="info-melee" width="36" height="36"></canvas><span id="info-melee-name"></span></div>
             </div>
           </div>
@@ -5184,8 +5202,40 @@
           <button class="btn alt" id="rnd-char" type="button">এলোমেলো চরিত্র</button>
           <button class="btn" id="sel-start" type="button">${profileOnly ? 'সেভ করো' : 'শুরু করো'}</button>
         </div>
+        <dialog id="character-story-dialog" aria-labelledby="character-story-title">
+          <header class="character-story-header">
+            <h2 id="character-story-title"></h2>
+            <button class="btn sm" id="character-story-close" type="button">বন্ধ করো</button>
+          </header>
+          <p id="character-story-trait"></p>
+          <p id="character-story-bio"></p>
+          <p id="character-story-connection"></p>
+          <p id="character-story-dialogue"></p>
+          <h3>আঞ্চলিক মিলন উৎসব</h3>
+          <div id="character-story-chapters"></div>
+        </dialog>
       </div>`;
     overlay.classList.remove('hidden');
+
+    const storyDialog = document.getElementById('character-story-dialog');
+    document.getElementById('character-story-open').addEventListener('click', () => {
+      const def = charById(selId);
+      document.getElementById('character-story-title').textContent = def.nameBn;
+      document.getElementById('character-story-trait').textContent = 'স্বভাব: ' + def.identity.trait;
+      document.getElementById('character-story-bio').textContent = def.identity.biography;
+      document.getElementById('character-story-connection').textContent = def.identity.connection;
+      document.getElementById('character-story-dialogue').textContent = '“' + def.identity.dialogue + '”';
+      const chapters = document.getElementById('character-story-chapters');
+      chapters.replaceChildren();
+      for (const [title, body] of (window.GULI_STORY || [])) {
+        const heading = document.createElement('h4'), paragraph = document.createElement('p');
+        heading.textContent = title; paragraph.textContent = body;
+        chapters.append(heading, paragraph);
+      }
+      storyDialog.showModal();
+      storyDialog.scrollTop = 0;
+    });
+    document.getElementById('character-story-close').addEventListener('click', () => storyDialog.close());
 
     const grid = document.getElementById('cgrid');
     for (const def of CHARACTERS) {
@@ -5194,7 +5244,7 @@
       b.className = 'ccell' + (def.id === selId ? ' sel' : '');
       b.dataset.id = def.id;
       b.title = (def.tagline || '') + '  ·  হাতের অস্ত্র: ' + (def.melee ? def.melee.nameBn : '');
-      b.appendChild(portraitCanvas(def, 64));
+      b.appendChild(portraitCanvas(def, 64, true));
       const nm = document.createElement('span');
       nm.className = 'cname';
       nm.textContent = def.nameBn;
@@ -5262,6 +5312,8 @@
     const mn = document.getElementById('info-melee-name');
     if (nm) nm.textContent = def.nameBn;
     if (tg) tg.textContent = def.tagline;
+    const trait = document.getElementById('character-trait');
+    if (trait) trait.textContent = def.identity ? 'স্বভাব: ' + def.identity.trait : '';
     if (mn) mn.textContent = 'হাতের অস্ত্র: ' + (def.melee ? def.melee.nameBn : '');
     drawMeleeIcon(def);
     PV.rig = makeRig();
@@ -5318,6 +5370,7 @@
   // Keyboard on the select screen: arrows move selection, Enter starts, Esc goes back.
   function onSelectKey(e) {
     if (!selectOpen) return;
+    if (document.getElementById('character-story-dialog')?.open) return;
     const tag = (e.target && e.target.tagName) || '';
     const typing = isEditing(e.target);
     if (typing && e.key !== 'Escape') return;
@@ -5567,7 +5620,10 @@
     getState:()=>state,setState:s=>{state=s;},setMap:m=>{map=m;},setWorld:w=>{WORLD=w;},
     maps:MAPS,character:charById,step:stepFighter,keys,touch,isTouch:IS_TOUCH,
     resetInput:resetTouchInput,resume:forceResume,syncPause:syncPauseButton,camera:updateCamera,
-    effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label,mouse,mouseMoved:()=>performance.now()-mouseMoveT,play:n=>Sound.play(n),bn:bnDigits
+    effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label,mouse,mouseMoved:()=>performance.now()-mouseMoveT,play:n=>Sound.play(n),bn:bnDigits,
+    // Shared offline art/HUD helpers so the online scene draws the same look.
+    label,PAL,FONT_DISP,FONT_BODY,panel,roundRect,drawCharacter,makeRig,updateRig,rigSprings,portraitCanvas,
+    drawWeaponBadge,drawNadeIcon,GRENADES,bnDigits,charById
   });
   function startOnlineScene(info,youId,view) {
     hideMatchOverlays(); overlay.classList.add('hidden');
