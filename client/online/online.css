@@ -31,5 +31,7 @@
 .on-modal {position:absolute;inset:0;background:#0b2a24bb;display:grid;place-items:center;padding:8px}
 .on-dialog {background:#006a4e;border:3px solid #0b2a24;border-radius:16px;padding:12px;max-height:100%;width:min(680px,100%);overflow:auto;display:flex;flex-direction:column;gap:8px}
 .on-message {min-height:1em;color:#ffc93c;flex-shrink:0}
+.on-clock-debug {position:absolute;right:8px;bottom:8px;z-index:2;background:#0b2a24;color:#fff4dc;padding:6px 10px;border-radius:8px;font:12px monospace}
+.on-clock-debug pre {margin:4px 0;white-space:pre-wrap}
 .ping-good {color:#006a4e}.ping-mid {color:#805300}.ping-bad {color:#b3162a}
 @media(max-height:420px) {.on-root {padding:6px;gap:4px}.on-body {gap:4px}.on-portrait,.on-portrait canvas {width:32px;height:32px}}

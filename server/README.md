@@ -53,3 +53,6 @@ npm run build:www
 
 On Windows with Edge installed, `node scripts/check-online-ui.mjs` runs the
 two-tab smoke test. Set `EDGE_PATH` if Edge is installed elsewhere.
+
+The current client can show clock statistics in the lobby with `?debug=net`.
+The clock changes require no additional server environment variables.

@@ -1,4 +1,5 @@
 import {NetClient} from './net.js';
+import {createClockDebug} from './clock-debug.js';
 import {loadRemoteConfig,compareVersions,developmentOverride,APP_VERSION} from '../../config.js';
 import {DEFAULT_SETTINGS,MAP_CATALOG,MODES,TIME_LIMITS,SCORE_LIMITS} from '../../shared/constants.js';
 import {CHARACTER_IDS} from '../../shared/characters.js';
@@ -25,7 +26,8 @@ const select=(values,value)=>{
   s.value=String(value);return s;
 };
 let root,net,screen='online',tab=0,youId='',room=null,rooms=[],message='',refreshTimer,clockTimer,modal,identity,openSerial=0,status='idle',settingsEditing=false;
-const clearTimers=()=>{clearInterval(refreshTimer);clearInterval(clockTimer);};
+let debugPanel,debugTimer;
+const clearTimers=()=>{clearInterval(refreshTimer);clearInterval(clockTimer);clearInterval(debugTimer);debugPanel=null;};
 function closeModal() {
   const editing=settingsEditing;
   modal?.remove();modal=null;settingsEditing=false;
@@ -63,6 +65,7 @@ function shell(title) {
   root.append(header);
   const body=el('main',undefined,'on-body');root.append(body);
   const msg=el('div',message,'on-message');msg.setAttribute('role','status');root.append(msg);
+  if(debugPanel) root.append(debugPanel.panel);
   if(modal) root.append(modal);
   return body;
 }
@@ -211,7 +214,7 @@ function renderMatch(body) {
   const countdown=room?.state==='countdown';
   if(countdown) {
     const n=el('div','৫','on-countdown');body.append(n);
-    const update=()=>{n.textContent=String(Math.max(0,Math.ceil((endsAt-Date.now()-clockOffset)/1000)));};
+    const update=()=>{n.textContent=String(Math.max(0,Math.ceil((endsAt-(net?.serverNow()??Date.now()+clockOffset))/1000)));};
     update();clearInterval(clockTimer);clockTimer=setInterval(update,100);
   } else {
     clearInterval(clockTimer);body.append(el('h2','ম্যাচ শুরু হয়েছে'),el('p','(এখানে খেলা আসবে, পরের ধাপে)'),el('p',room?.code||''));
@@ -260,6 +263,10 @@ export async function openOnline() {
     characterId:window.guliDebug?.Settings?.character||localStorage.getItem('guli.character')||'durjoy'};
   if(!CHARACTER_IDS.includes(identity.characterId)) identity.characterId='durjoy';
   root=el('div',undefined,'on-root');document.body.append(root);
+  if(new URLSearchParams(location.search).get('debug')==='net') {
+    debugPanel=createClockDebug(()=>net);
+    debugTimer=setInterval(()=>debugPanel?.update(),500);
+  }
   screen='online';tab=0;rooms=[];message='';status='connecting';render();
   const cfg=await loadRemoteConfig();
   if(serial!==openSerial) return;

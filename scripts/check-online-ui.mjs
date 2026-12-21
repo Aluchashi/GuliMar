@@ -53,7 +53,7 @@ let spawnError;edge.on('error',e=>{spawnError=e;});
 const pages=[];
 try {
   await until(async()=>{if(spawnError) throw spawnError;return (await fetch('http://127.0.0.1:'+debugPort+'/json/list')).ok;});
-  const url='http://127.0.0.1:'+web.address().port+'/?server='+encodeURIComponent('ws://127.0.0.1:'+app.server.address().port);
+  const url='http://127.0.0.1:'+web.address().port+'/?server='+encodeURIComponent('ws://127.0.0.1:'+app.server.address().port)+'&debug=net';
   for(const [width,height] of [[800,360],[915,412]]) {
     console.log('Opening viewport',width,height);
     const p=await page(url,debugPort);pages.push(p);
@@ -64,6 +64,7 @@ try {
     await p.evaluate("document.querySelector('#start-btn').click();document.querySelector('[data-mode=online]').click()");
     console.log('Online clicked');
     await until(()=>p.evaluate("!!document.querySelector('.on-tabs')"));
+    await until(()=>p.evaluate("document.querySelector('.on-clock-debug pre')?.textContent.includes('jitter')"));
   }
   const [a,b]=pages;
   await a.evaluate("document.querySelectorAll('.on-tabs button')[1].click();document.querySelector('.on-form').requestSubmit()");
