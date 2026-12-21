@@ -105,7 +105,8 @@ export function createServer(config=readConfig()) {
           }
           return;
         }
-        if(m.t==='state') {motion.receive(rooms.rooms.get(p.room),p,m);return;}
+        if(m.t==='state') {motion.message(rooms.rooms.get(p.room),p,m);return;}
+        if(['fire','reload','switch','nade','melee'].includes(m.t)) {motion.message(rooms.rooms.get(p.room),p,m);return;}
         if(m.t==='respawn_request') {motion.respawn(rooms.rooms.get(p.room),p);return;}
         if(m.t==='room_list' && m.rooms===undefined) {send(p,{t:'room_list',rooms:rooms.list()});return;}
         let err;

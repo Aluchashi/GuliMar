@@ -4,7 +4,7 @@ import {WebSocket} from '../server/node_modules/ws/wrapper.mjs';
 import {createServer} from '../server/src/index.js';
 import {readConfig} from '../server/src/config.js';
 import {DEFAULT_SETTINGS} from '../shared/constants.js';
-import {encode} from '../shared/protocol.js';
+import {encode,PROTOCOL_VERSION} from '../shared/protocol.js';
 import {once} from 'node:events';
 function client(url) {
   const ws=new WebSocket(url),queue=[],waiters=[];
@@ -24,7 +24,7 @@ function client(url) {
   };
   return {ws,wait,send:(t,data={})=>ws.send(encode({t,...data})),
     type:t=>wait(m=>m.t===t),hello:async name=>{
-      await once(ws,'open');ws.send(encode({t:'hello',v:1,name,characterId:'durjoy'}));
+      await once(ws,'open');ws.send(encode({t:'hello',v:PROTOCOL_VERSION,name,characterId:'durjoy'}));
       return wait(m=>m.t==='welcome');
     }};
 }
@@ -63,7 +63,7 @@ test('online lobby flow and connection protections', {timeout:30000},async()=>{
     b.send('room_leave');c.send('room_leave');
     b.send('room_create',{settings:{...DEFAULT_SETTINGS,isPublic:false}});const privateRoom=await b.type('joined');
     c.send('room_list');assert.ok(!(await c.wait(m=>m.t==='room_list')).rooms.some(r=>r.code===privateRoom.code));
-    const bad=add();await once(bad.ws,'open');bad.ws.send(encode({t:'hello',v:2,name:'নাম',characterId:'durjoy'}));
+    const bad=add();await once(bad.ws,'open');bad.ws.send(encode({t:'hello',v:PROTOCOL_VERSION+1,name:'নাম',characterId:'durjoy'}));
     assert.equal((await bad.type('error')).code,'version_mismatch');
     const malformed=add();await once(malformed.ws,'open');malformed.ws.send('{');
     assert.equal((await malformed.type('error')).code,'bad_message');
@@ -77,7 +77,7 @@ test('online lobby flow and connection protections', {timeout:30000},async()=>{
     const large=add();await once(large.ws,'open');large.ws.send('x'.repeat(17000));
     assert.equal((await once(large.ws,'close'))[0],1009);
     const flood=add();await flood.hello('ঝন্টু');
-    for(let i=0;i<50;i++) flood.send('room_list');
+    for(let i=0;i<70;i++) flood.send('room_list');
     assert.equal((await flood.wait(m=>m.t==='error')).code,'rate_limited');
   } finally {
     for(const c of clients) c.ws.terminate();

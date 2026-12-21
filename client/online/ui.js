@@ -274,6 +274,7 @@ function bind(url) {
   net.addEventListener('snap',e=>sceneView?.receive(e.detail));
   net.addEventListener('place',e=>{if(sceneView) window.guliDebug?.placeOnlinePlayer(e.detail);});
   net.addEventListener('player_left',e=>sceneView?.left(e.detail.slot));
+  for(const type of ['bullet_spawn','hit','damage','explosion','death','respawn','pickup_taken','pickup_spawn','loadout','nade_shot','melee']) net.addEventListener(type,e=>sceneView?.onEvent(type,e.detail));
   net.addEventListener('match_state',e=>{
     const m=e.detail;endsAt=m.endsAt||0;
     if(m.state==='waiting') {waitingNotice();return;}

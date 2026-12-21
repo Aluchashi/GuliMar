@@ -56,3 +56,11 @@ two-tab smoke test. Set `EDGE_PATH` if Edge is installed elsewhere.
 
 The current client can show clock statistics in the lobby with `?debug=net`.
 The clock changes require no additional server environment variables.
+
+## Match simulation (Phase 3)
+
+`server/src/motion.js` simulates bullets, grenades, gas, damage, death, respawn,
+spawn protection and pickups for an online match. Weapon numbers come from the
+existing `js/weapons.js` through `shared/weapons.js`; online-only values live in
+`COMBAT` in `shared/config.js`. `PROTOCOL_VERSION` is 2, so APKs built with
+protocol 1 show "গেম আপডেট করো" until they are rebuilt.

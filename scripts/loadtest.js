@@ -64,14 +64,14 @@ function connect(url,i,local,encode) {
     const now=performance.now(),due=Math.max(now+40+Math.random()*80,lastDue+1);lastDue=due;
     setTimeout(()=>{if(ws.readyState===1) {ws.send(text);if(measuring) up+=Buffer.byteLength(text);}},Math.max(0,due-now));
   };
-  return {ws,wait,send,delayedState,measure:on=>{measuring=on;},stats:()=>({up,down,snaps})};
+  return {ws,wait,send,delayedState,fire:a=>send('fire',{a,q:seq++&65535}),nade:type=>send('nade',{type,a:Math.random()*6.28}),measure:on=>{measuring=on;},stats:()=>({up,down,snaps})};
 }
 async function run(n,url,child,encode) {
   const clients=[];let timer;
   try {
     for(let i=0;i<n;i++) {
       const c=connect(url,i,!!child,encode);clients.push(c);await once(c.ws,'open');
-      c.send('hello',{v:1,name:'Test'+(i+1),characterId:'durjoy'});
+      c.send('hello',{v:2,name:'Test'+(i+1),characterId:'durjoy'});
       await c.wait(m=>m.t==='welcome');
     }
     clients[0].send('room_create',{settings:{mode:'solo',mapId:'dhaka',maxPlayers:16,timeLimitSec:900,scoreLimit:300,isPublic:false}});
@@ -93,7 +93,8 @@ async function run(n,url,child,encode) {
       clients.forEach((c,i)=>{
         const p=start.players[i],phase=t*1.3+i*.7;
         c.delayedState({x:Math.round((p.x+Math.sin(phase)*80)*10)/10,y:Math.round((p.y-Math.abs(Math.sin(phase*.7))*35)*10)/10,
-          vx:Math.round(Math.cos(phase)*104),vy:0,f:8});
+          vx:Math.round(Math.cos(phase)*104),vy:0,f:8,fuel:80});
+        if(measuring) {if(Math.random()<0.3) c.fire(Math.random()*6.28);if(i===0 && Math.random()<0.01) c.nade('bomaa');}
       });
     };
     drive();timer=setInterval(drive,50);await sleep(seconds*1000);clearInterval(timer);

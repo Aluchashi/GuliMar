@@ -387,7 +387,10 @@
     if (paused || (modal && !modal.classList.contains('hidden')) || hintOpen || e.ctrlKey || e.metaKey || e.altKey) return;
     if (state && !state.over && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (state && state.online) {
-      if (!paused && !e.ctrlKey && !e.metaKey && !e.altKey) keys[e.code] = true;
+      if (!paused && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        keys[e.code] = true;
+        if (!e.repeat) onlineScene.key(e.code);
+      }
       return;
     }
     if (!e.repeat && state && !state.over) {
@@ -628,7 +631,9 @@
   });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 2) {
-      if (state && !state.over && !state.player.dead) melee(state.player);
+      if (state && !state.over && !state.player.dead) {
+        if (state.online) onlineScene.action('melee'); else melee(state.player);
+      }
       return;
     }
     if (e.button !== 0) return;
@@ -681,6 +686,7 @@
     }
     if (!down || !state || state.over || !state.player || state.player.dead) return;
     const p = state.player;
+    if (state.online) { onlineScene.action(k); return; }
     if (k === 'switch') toggleWeapon(p);
     else if (k === 'reload') startReload(p);
     else if (k === 'melee') melee(p);
@@ -5517,7 +5523,7 @@
     getState:()=>state,setState:s=>{state=s;},setMap:m=>{map=m;},setWorld:w=>{WORLD=w;},
     maps:MAPS,character:charById,step:stepFighter,keys,touch,isTouch:IS_TOUCH,
     resetInput:resetTouchInput,resume:forceResume,syncPause:syncPauseButton,camera:updateCamera,
-    effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label
+    effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label,mouse,mouseMoved:()=>performance.now()-mouseMoveT,play:n=>Sound.play(n),bn:bnDigits
   });
   function startOnlineScene(info,youId,view) {
     hideMatchOverlays(); overlay.classList.add('hidden');
@@ -5527,7 +5533,7 @@
   }
   function stopOnlineScene() { if (state && state.online) showMenu(); }
   window.guliDebug = {
-    state: () => state, startOnlineScene, stopOnlineScene, placeOnlinePlayer:onlineScene.place, portraitCanvas, drawMapThumb, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
+    state: () => state, startOnlineScene, stopOnlineScene, placeOnlinePlayer:onlineScene.place, onlineAction:(k)=>onlineScene.action(k), onlineKey:(c)=>onlineScene.key(c), weaponNameBn, portraitCanvas, drawMapThumb, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
     WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
     zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
     menuRulesText, openHelp, openCredits, showMenu, newMatch, setPaused, updateRotateHint, hideFirstHint,

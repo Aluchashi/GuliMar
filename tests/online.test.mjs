@@ -24,7 +24,20 @@ test('protocol validates every message family and rejects malformed input',()=>{
     {t:'lobby_state',code:'ABCD',state:'lobby',hostId:player.id,settings:DEFAULT_SETTINGS,players:[player],serverTime:1},
     {t:'ready',ready:true},{t:'team_swap',team:'red'},{t:'settings_update',settings:{mode:'team'}},
     {t:'kick',playerId:player.id},{t:'start'},{t:'return_lobby'},
-    {t:'match_state',state:'countdown',endsAt:1},{t:'error',code:'cannot_start',reason:'not_all_ready'}
+    {t:'match_state',state:'countdown',endsAt:1},{t:'error',code:'cannot_start',reason:'not_all_ready'},
+    {t:'state',q:0,x:1,y:2,vx:0,vy:0,f:8,fuel:80},{t:'snap',n:0,s:1,p:[[0,1,2,0,0,0,100]]},
+    {t:'match_start',mapId:'dhaka',serverTime:1,startAt:2,endsAt:3,settings:DEFAULT_SETTINGS,players:[{slot:0,id:player.id,name:'নাম',characterId:'durjoy',team:null,x:1,y:2}],pickups:[{ty:'fuel',x:1,y:2}]},
+    {t:'player_left',slot:1},{t:'respawn_request'},{t:'place',x:1,y:2,why:'respawn',q:1},
+    {t:'fire',a:0.5,q:1},{t:'reload'},{t:'switch',idx:1},{t:'nade',type:'bomaa',a:0},{t:'melee',a:0},
+    {t:'bullet_spawn',i:1,o:0,w:'gulel',x:1,y:2,a:0.1,s:1350,life:1.2,st:1},
+    {t:'hit',x:1,y:2,o:0,to:1,kill:false,k:'gulel'},{t:'hit',x:1,y:2,o:0,to:0,block:true,k:'gulel'},
+    {t:'damage',to:1,by:0,hp:80,a:20,k:'gulel'},{t:'damage',to:1,by:null,hp:80,a:0,k:'heal'},
+    {t:'explosion',x:1,y:2,r:170,k:'bajrapat',by:0},{t:'explosion',x:1,y:2,r:34,k:'paad',by:null},
+    {t:'death',v:1,by:0,k:'gulel',x:1,y:2,at:5},{t:'respawn',slot:1,x:1,y:2,at:9},
+    {t:'pickup_spawn',i:0,ty:'weapon',w:'katta'},{t:'pickup_taken',i:0,by:0,ty:'weapon',w:'katta'},
+    {t:'pickup_taken',i:1,by:0,ty:'health',hp:100},
+    {t:'loadout',idx:1,s:[{k:'gulel',mag:24,res:-1},{k:'katta',mag:12,res:72}],nades:2,reloadMs:0},
+    {t:'nade_shot',i:2,o:0,ty:'bomaa',x:1,y:2,vx:600,vy:-30,fuse:1.6,st:1}
   ];
   for(const m of samples) {assert.deepEqual(decode(encode(m)),{ok:true,value:m});assert.equal(validate({...m,extra:1}).ok,false);}
   for(const bad of ['{','null','{"t":"unknown"}','x'.repeat(16385),'{"t":"ready","ready":1}'])
@@ -74,7 +87,7 @@ test('room lifecycle, settings, balance, host migration and start conditions',()
 });
 test('token bucket and origin policy',()=>{
   const b=new TokenBucket(0);
-  for(let i=0;i<40;i++) assert.equal(b.take(0),true);
+  for(let i=0;i<60;i++) assert.equal(b.take(0),true);
   assert.equal(b.take(0),false);assert.equal(b.take(50),true);
   const dev=readConfig({}),prod=readConfig({NODE_ENV:'production',ALLOWED_ORIGINS:'https://example.com'});
   assert.equal(allowedOrigin('http://192.168.1.2:3000',dev),true);

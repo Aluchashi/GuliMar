@@ -39,9 +39,16 @@ function extract(m) {
   solids.forEach((a,i)=>solids.slice(i+1).forEach((b,j)=>{
     if(a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y) legacyOverlaps.push([i,i+1+j]);
   }));
+  // Pickups: weapons, health kits and fuel canisters from the existing maps.
+  // Respawn times match the original offline values (PICKUP_RESPAWN, KIT_RESPAWN, fuel 16 s).
+  const pickups=[
+    ...m.pickups.filter(p=>!inside(p)).map(p=>({type:'weapon',x:p.x,y:p.y,respawnSec:13.5})),
+    ...m.kits.filter(p=>!inside(p)).map(p=>({type:'health',x:p.x,y:p.y,respawnSec:20})),
+    ...m.fuels.filter(p=>!inside(p)).map(p=>({type:'fuel',x:p.x,y:p.y,respawnSec:16}))
+  ];
   return {id:m.id,name:m.name,width:m.w,height:m.h,maxPlayers:16,solids,
     spawns:{ffa:points,blue:teamPoints(true),red:teamPoints(false)},
-    pickups:m.fuels.filter(p=>!inside(p)).map(p=>({type:'fuel',...p,respawnSec:30})),
+    pickups,
     flagSpawn:generated(flagSpawn),killZones:m.hazards,legacyOverlaps};
 }
 if(require.main===module) {
