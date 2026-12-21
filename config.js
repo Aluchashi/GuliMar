@@ -1,7 +1,7 @@
 export const APP_VERSION='1.0.0';
 export const CONFIG_URL='./config.json';
 export const ONLINE_SERVER_URL=typeof location!=='undefined' &&
-  (location.hostname==='localhost' || location.hostname==='127.0.0.1') ? 'ws://localhost:8080' : null;
+  (location.hostname==='localhost' || location.hostname==='127.0.0.1') ? 'ws://localhost:8080' : 'wss://guli-mar-server.onrender.com';
 export {compareVersions} from './client/online/version.mjs';
 const version=v=>typeof v==='string' && /^\d+\.\d+\.\d+$/.test(v);
 const socketUrl=v=>{
