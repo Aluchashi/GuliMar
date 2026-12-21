@@ -48,7 +48,7 @@ const schemas = {
   welcome:{playerId:id,resumeToken:str(128),serverTime:time,limits:obj({maxPlayers:int(2,16)}),maps:arr(map,32)},
   ping:{c:time,rtt:int(0,2000)},pong:{c:time,s:time},
   room_create:{settings},room_join:{code},quick_match:{},room_list:{rooms:opt(arr(room,20))},
-  joined:{code,youId:id},room_leave:{},lobby_state:{code,state:one(['lobby','countdown','running']),hostId:id,settings,players:arr(player,16),serverTime:time},
+  joined:{code,youId:id},room_leave:{},lobby_state:{code,state:one(['lobby','countdown','running']),hostId:id,settings,players:arr(player,16),serverTime:time,quick:opt(bool)},
   ready:{ready:bool},team_swap:{team:one(['blue','red'])},settings_update:{settings:partial},
   kick:{playerId:id},start:{},return_lobby:{},match_state:{state:one(['lobby','countdown','running','waiting','ended']),endsAt:opt(time),sudden:opt(bool)},
   state:{q:seq,x:coord,y:coord,vx:velocity,vy:velocity,f:flags,fuel:finite(0,100)},

@@ -17,6 +17,6 @@
     } catch { /* Original blocks remain in use. */ }
   }
   await load('js/online-scene.js');
-  await load('js/game.js?v=32');
+  await load('js/game.js?v=34');
   await load('js/control-layout.js?v=2');
 })();

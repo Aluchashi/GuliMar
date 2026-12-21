@@ -45,7 +45,8 @@ test('protocol validates every message family and rejects malformed input',()=>{
     {t:'match_info',s:1,endsAt:2,sudden:false,flag:{st:0,x:1,y:2,by:null,at:0},sc:[[0,1,0,0,0]],ts:[3,2]},
     {t:'player_joined',slot:2,id:'abc',name:'নাম',characterId:'durjoy',team:'blue',x:1,y:2},
     {t:'chat_preset',i:0},{t:'chat_preset',i:4,o:2},
-    {t:'lobby_state',code:'ABCD',state:'lobby',hostId:player.id,settings:DEFAULT_SETTINGS,players:[{...player,offline:true}],serverTime:1}
+    {t:'lobby_state',code:'ABCD',state:'lobby',hostId:player.id,settings:DEFAULT_SETTINGS,players:[{...player,offline:true}],serverTime:1},
+    {t:'lobby_state',code:'ABCD',state:'lobby',hostId:player.id,settings:DEFAULT_SETTINGS,players:[player],serverTime:1,quick:true}
   ];
   for(const m of samples) {assert.deepEqual(decode(encode(m)),{ok:true,value:m});assert.equal(validate({...m,extra:1}).ok,false);}
   for(const bad of ['{','null','{"t":"unknown"}','x'.repeat(16385),'{"t":"ready","ready":1}'])
@@ -85,13 +86,17 @@ test('room lifecycle, settings, balance, host migration and start conditions',()
   assert.equal(c.room,null);
   assert.equal(mgr.action(a,{t:'settings_update',settings:{maxPlayers:1}},send),'bad_message');
   mgr.remove(a);assert.equal(r.hostId,b.id);
-  assert.equal(mgr.quick(c),null);assert.equal(c.room,b.room);
+  assert.equal(mgr.join(c,b.room),null);
   assert.equal(mgr.action(c,{t:'ready',ready:true},send),null);
   assert.equal(mgr.action(b,{t:'start'},send),null);
   assert.equal(r.state,'countdown');
   assert.equal(mgr.action(b,{t:'return_lobby'},send),null);
   assert.equal(r.state,'lobby');
   mgr.remove(c);mgr.remove(b);assert.equal(mgr.rooms.size,0);
+  // Quick match opens a shared 16-player lobby, not a personal room.
+  const d=p('d');assert.equal(mgr.quick(d),null);
+  const q=mgr.rooms.get(d.room);assert.equal(q.quick,true);assert.equal(q.settings.maxPlayers,16);
+  mgr.remove(d);assert.equal(mgr.rooms.size,0);
 });
 test('token bucket and origin policy',()=>{
   const b=new TokenBucket(0);

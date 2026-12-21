@@ -161,31 +161,31 @@ test('reconnect keeps the slot, team and score; disconnect hides the player',()=
   assert.equal(session.entries.size,2);
 });
 
-test('quick match joins a running public room with a free seat; full or private rooms are skipped',()=>{
+test('quick match fills one shared 16-player lobby that starts by itself',()=>{
   const rooms=new RoomManager(readConfig({}),()=>{},()=>{});
   const p=id=>({id,name:id,ip:id,characterId:'durjoy',pingMs:0});
-  const a=p('a'),b=p('b'),c=p('c'),d=p('d');
-  const s={...DEFAULT_SETTINGS,mode:'team',maxPlayers:3};
-  assert.equal(rooms.create(a,s),null);
-  const r=rooms.rooms.get(a.room);
-  // Lobby quick match: joins the open room.
-  assert.equal(rooms.quick(b),null);assert.equal(b.room,a.room);
-  // Running room still accepts a quick-match join while a seat is free.
-  r.state='running';
-  assert.equal(rooms.quick(c),null);assert.equal(c.room,a.room);
-  assert.equal(r.players.length,3);
-  // Team auto-balance holds with every join.
-  const counts={blue:0,red:0};r.players.forEach(x=>counts[x.team]++);
-  assert.ok(Math.abs(counts.blue-counts.red)<=1);
-  // Room is full now: quick match creates a new public room.
-  assert.equal(rooms.quick(d),null);
-  assert.notEqual(d.room,a.room);
-  assert.equal(rooms.rooms.get(d.room).settings.isPublic,true);
-  // A private running room is never offered or joined by quick match.
-  const priv=rooms.rooms.get(d.room);
-  priv.settings.isPublic=false;priv.state='running';
-  const f=p('f');assert.equal(rooms.quick(f),null);assert.notEqual(f.room,d.room);
-  assert.ok(rooms.list().every(x=>x.code!==d.room));
+  const a=p('a'),b=p('b'),c=p('c');
+  // A room made with room_create is not joined by quick match.
+  assert.equal(rooms.create(a,{...DEFAULT_SETTINGS,mode:'team',maxPlayers:3}),null);
+  const custom=a.room;
+  assert.equal(rooms.quick(b),null);
+  const q=rooms.rooms.get(b.room);
+  assert.equal(q.quick,true);assert.notEqual(b.room,custom);
+  assert.equal(q.settings.maxPlayers,16);
+  // Random players land in the same shared lobby; two players start the countdown.
+  assert.equal(rooms.quick(c),null);assert.equal(c.room,b.room);
+  assert.equal(q.state,'countdown');
+  assert.equal(rooms.rooms.get(custom).players.length,1);
+  // Quick lobbies stay out of the public room list.
+  assert.ok(rooms.list().every(x=>x.code!==q.code));
+  // When 16 seats are taken, the next player opens another shared lobby.
+  for(let i=4;i<=17;i++) assert.equal(rooms.quick(p('p'+i)),null);
+  assert.equal(q.players.length,16);
+  const extra=p('extra');assert.equal(rooms.quick(extra),null);
+  assert.notEqual(extra.room,q.code);
+  // Clean up countdown timers.
+  for(const r of [...rooms.rooms.values()]) for(const x of [...r.players]) rooms.remove(x);
+  assert.equal(rooms.rooms.size,0);
 });
 
 test('16 players start together and a 17th is refused',()=>{

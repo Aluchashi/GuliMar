@@ -267,7 +267,7 @@
   font: 800 clamp(22px, 5.8cqh, 46px)/1.15 var(--font-disp);
   color: var(--yellow);
   letter-spacing: .5px;
-  text-shadow: 3px 0 0 var(--ink), -3px 0 0 var(--ink), 0 -3px 0 var(--ink), 0 4px 0 var(--ink), 0 8px 0 var(--red-dk);
+  text-shadow: none;
 }
 .mode-grid {
   display: grid;
@@ -352,9 +352,26 @@
 .setup-title {
   font: 800 clamp(19px, 4.8cqh, 38px)/1.15 var(--font-disp);
   color: var(--yellow);
-  text-shadow: 2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 -2px 0 var(--ink), 0 3px 0 var(--ink), 0 6px 0 rgba(179, 22, 42, .8);
+  text-shadow: none;
 }
-.setup-sub { font-size: clamp(11px, 2.4cqh, 17px); font-weight: 700; color: var(--cream); text-shadow: 0 2px 0 rgba(4, 27, 24, .8); }
+.setup-sub { font-size: clamp(11px, 2.4cqh, 17px); font-weight: 700; color: var(--cream); text-shadow: none; }
+
+/* Shared +/- control for time, score and player counts (offline and online). */
+.stepper { display: inline-flex; align-items: center; gap: 8px; }
+.step-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: clamp(32px, 6cqh, 42px); height: clamp(32px, 6cqh, 42px);
+  border: 2px solid var(--ink); border-radius: 10px;
+  background: #fffaf0; color: var(--ink);
+  font: 800 clamp(17px, 3.4cqh, 24px)/1 var(--font-disp);
+  cursor: pointer; box-shadow: 0 2px 0 var(--ink);
+  transition: transform .1s ease, background .12s ease, box-shadow .1s ease;
+}
+.step-btn:hover:not(:disabled) { background: var(--yellow); }
+.step-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.step-btn:disabled { opacity: .4; cursor: not-allowed; box-shadow: none; }
+.step-btn:focus-visible { outline: 3px solid var(--yellow); outline-offset: 2px; }
+.step-val { min-width: 4.2em; text-align: center; font: 700 clamp(13px, 2.8cqh, 19px) var(--font-body); color: var(--ink); white-space: nowrap; }
 .setup-maps {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

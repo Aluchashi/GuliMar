@@ -975,13 +975,17 @@
         !state.fighters.some(f => f.zip && f.zip.z === z);
     });
     if (!z) {
-      const pad = (map.pads || []).find(pd => {
-        const x = pd.x + pd.r + 15, y = pd.y - 20;
-        return Math.hypot(sx - (x - state.camera.x) * state.zoom, sy - (y - state.camera.y) * state.zoom) < 20 * state.zoom &&
-          Math.hypot(state.player.x - x, state.player.y - y) < 150;
-      });
+      let pad = null, padSide = 0;
+      for (const pd of map.pads || []) {
+        for (const sd of [-1, 1]) {
+          const x = pd.x + sd * (pd.r + 15), y = pd.y - 20;
+          if (Math.hypot(sx - (x - state.camera.x) * state.zoom, sy - (y - state.camera.y) * state.zoom) < 20 * state.zoom &&
+            Math.hypot(state.player.x - x, state.player.y - y) < 150) { pad = pd; padSide = sd; break; }
+        }
+        if (pad) break;
+      }
       if (!pad) return false;
-      pad.direction = pad.direction === -1 ? 1 : -1;
+      pad.direction = pad.direction === padSide ? 0 : padSide;
       uiSound();
       return true;
     }
@@ -1003,13 +1007,18 @@
       ctx.restore();
     }
     for (const pd of map.pads || []) {
-      const x = pd.x + pd.r + 15, y = pd.y - 20;
-      ctx.save();
-      ctx.fillStyle = '#ffc93c'; ctx.strokeStyle = '#0b2a24'; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#0b2a24'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(pd.direction === -1 ? '↖' : pd.direction === 1 ? '↗' : '↑', x, y + 1);
-      ctx.restore();
+      for (const sd of [-1, 1]) {
+        const x = pd.x + sd * (pd.r + 15), y = pd.y - 20;
+        const active = pd.direction === sd;
+        ctx.save();
+        ctx.globalAlpha = active ? 1 : 0.82;
+        ctx.fillStyle = active ? '#ffc93c' : PAL.cream;
+        ctx.strokeStyle = '#0b2a24'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#0b2a24'; ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(sd < 0 ? '↖' : '↗', x, y + 1);
+        ctx.restore();
+      }
     }
   }
 
@@ -2430,14 +2439,45 @@
     if (!paused && !rotatePaused && !hintOpen) requestedPickup = nearbyPickup();
   }
   if (pickupPrompt) pickupPrompt.addEventListener('click', requestNearbyPickup);
+  // Gun skin badge for the pickup prompt: dark rounded box with the gun art.
+  function drawPickupSkin(cv, key) {
+    if (!cv) return;
+    const c = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    c.clearRect(0, 0, W, H);
+    const w = WEAPONS[key];
+    const rr = (x, y, ww, hh, rad) => {
+      c.beginPath(); c.moveTo(x + rad, y); c.arcTo(x + ww, y, x + ww, y + hh, rad);
+      c.arcTo(x + ww, y + hh, x, y + hh, rad); c.arcTo(x, y + hh, x, y, rad);
+      c.arcTo(x, y, x + ww, y, rad); c.closePath();
+    };
+    rr(3, 3, W - 6, H - 6, 16);
+    c.fillStyle = '#0b2a24'; c.fill();
+    c.strokeStyle = w ? w.color : PAL.cream; c.lineWidth = 4; c.stroke();
+    c.save();
+    const sc = 1.45;
+    c.translate(W / 2 - 12 * sc, H / 2);
+    c.scale(sc, sc);
+    drawWeaponSkin(c, key || 'gulel', false);
+    c.restore();
+  }
+  let pickupPromptKey = '';
   function showPickupPrompt(item) {
     if (!pickupPrompt) return;
     pickupPrompt.classList.toggle('hidden', !item);
-    if (!item) return;
+    if (!item) { pickupPromptKey = ''; return; }
+    const fromKey = (curSlot(state.player) || {}).key || 'gulel';
+    const toKey = item.weapon || 'gulel';
+    if (pickupPromptKey !== fromKey + '>' + toKey) {
+      pickupPromptKey = fromKey + '>' + toKey;
+      drawPickupSkin(document.getElementById('pickup-skin-from'), fromKey);
+      drawPickupSkin(document.getElementById('pickup-skin-to'), toKey);
+    }
     const r = canvas.getBoundingClientRect();
     const x = r.left + (VIEW_W / 2 + (HUD_CARDS.time.x + HUD_CARDS.time.w / 2 - VIEW_W / 2) * HUD_SCALE) * r.width / VIEW_W;
     const y = r.top + (HUD_CARDS.time.y + HUD_CARDS.time.h) * HUD_SCALE * r.height / VIEW_H + 18;
-    pickupPrompt.style.left = clamp(x, 48, innerWidth - 48) + 'px';
+    const half = (pickupPrompt.offsetWidth || 170) / 2;
+    pickupPrompt.style.left = clamp(x, half + 6, innerWidth - half - 6) + 'px';
     pickupPrompt.style.top = clamp(y, 12, innerHeight - 36) + 'px';
   }
 
@@ -2470,7 +2510,6 @@
         pk.timer = PICKUP_RESPAWN;
         state.effects.push({ type: 'flash', x: pk.x, y: pk.y, color: w.color, t: 0, life: 0.2 });
         if (p.isPlayer) {
-          addFeed('পেলি ' + w.name + '!', w.color);
           Sound.play('pickup');
         } else if (distToPlayer(p) < 700) {
           Sound.play('pickup');
@@ -3965,16 +4004,6 @@
       grd.addColorStop(1, 'rgba(70, 150, 30, 0)');
       ctx.fillStyle = grd;
       ctx.beginPath(); ctx.ellipse(0, 0, R, R * 0.85, 0, 0, Math.PI * 2); ctx.fill();
-      // swirling lighter/darker puffs
-      for (let i = 0; i < 8; i++) {
-        const dir = i % 2 ? 1 : -1;
-        const a = t * (0.55 + (i % 3) * 0.2) * dir + i * 1.9;
-        const rr = R * (0.22 + 0.48 * ((i * 37) % 10) / 10);
-        const px = Math.cos(a) * rr, py = Math.sin(a) * rr * 0.72;
-        const pr = R * (0.14 + 0.04 * Math.sin(t * 2.7 + i * 1.3));
-        ctx.fillStyle = i % 2 ? 'rgba(180, 250, 120, 0.30)' : 'rgba(60, 140, 35, 0.32)';
-        ctx.beginPath(); ctx.ellipse(px, py, pr * 1.25, pr, a * 0.4, 0, Math.PI * 2); ctx.fill();
-      }
       // dashed collision ring
       ctx.globalAlpha = fade * 0.95;
       ctx.strokeStyle = '#c8f560';
@@ -4877,7 +4906,6 @@
 
   function openSetup() {
     const mode = modeById(pendingMode);
-    const timeOpts = MATCH_MINUTES.map((n) => `<option value="${n}"${n === Settings.matchMinutes ? ' selected' : ''}>${bnDigits(n)} মিনিট</option>`).join('');
     const cards = MAPS.map((m) => `
       <button class="map-card ${m.id === selectedMap.id ? 'sel' : ''}" data-map="${m.id}" type="button">
         <canvas class="mthumb" width="320" height="180" data-thumb="${m.id}"></canvas>
@@ -4897,8 +4925,12 @@
         <div class="setup-maps" id="map-pick">${cards}</div>
         <div class="setup-controls">
           <div class="setup-box">
-            <label class="flabel" for="time-pick">ম্যাচের সময়</label>
-            <select id="time-pick" class="tsel" aria-label="ম্যাচের সময়">${timeOpts}</select>
+            <span class="flabel">ম্যাচের সময়</span>
+            <div class="stepper" id="time-pick" role="group" aria-label="ম্যাচের সময়">
+              <button class="step-btn" id="time-dec" type="button" aria-label="সময় কমাও">−</button>
+              <span class="step-val" id="time-val" aria-live="polite">${bnDigits(Settings.matchMinutes)} মিনিট</span>
+              <button class="step-btn" id="time-inc" type="button" aria-label="সময় বাড়াও">+</button>
+            </div>
           </div>
           <div class="setup-box">
             <span class="flabel">বটের কঠিনতা</span>
@@ -4932,12 +4964,24 @@
         });
       });
     });
-    document.getElementById('time-pick').addEventListener('change', (e) => {
-      const n = Number(e.target.value);
-      Settings.matchMinutes = MATCH_MINUTES.includes(n) ? n : MATCH_MINUTES_DEFAULT;
+    const timeVal = document.getElementById('time-val');
+    const timeIndex = () => Math.max(0, MATCH_MINUTES.indexOf(Settings.matchMinutes));
+    const syncTime = () => {
+      timeVal.textContent = bnDigits(Settings.matchMinutes) + ' মিনিট';
+      document.getElementById('time-dec').disabled = timeIndex() <= 0;
+      document.getElementById('time-inc').disabled = timeIndex() >= MATCH_MINUTES.length - 1;
+    };
+    const stepTime = (dir) => {
+      const next = MATCH_MINUTES[Math.max(0, Math.min(MATCH_MINUTES.length - 1, timeIndex() + dir))];
+      if (!MATCH_MINUTES.includes(next) || next === Settings.matchMinutes) return;
+      Settings.matchMinutes = next;
       saveProfile();
       uiSound();
-    });
+      syncTime();
+    };
+    document.getElementById('time-dec').addEventListener('click', () => stepTime(-1));
+    document.getElementById('time-inc').addEventListener('click', () => stepTime(1));
+    syncTime();
     document.getElementById('setup-back').addEventListener('click', () => { uiSound(); openModes(); });
     document.getElementById('go-btn').addEventListener('click', () => { startGame(); });
   }

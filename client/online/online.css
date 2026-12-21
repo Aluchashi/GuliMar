@@ -1,52 +1,223 @@
-.on-root {position:fixed;inset:0;z-index:10000;background:radial-gradient(ellipse at top,#0e8d6b,#04382f);color:#fff4dc;font-family:"Hind Siliguri",sans-serif;display:flex;flex-direction:column;padding:clamp(8px,2vw,24px);gap:8px;box-sizing:border-box;overflow:hidden}
-.on-root * {box-sizing:border-box}
-.on-root.in-match {display:none}
-.online-scene #pickup-prompt {display:none!important}
-.on-header,.on-row,.on-tabs,.on-me,.on-player {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.on-header {justify-content:space-between;flex-shrink:0}
-.on-header h2,.on-root h3,.on-root p {margin:0}
-.on-body {min-height:0;flex:1;display:flex;flex-direction:column;gap:8px;max-width:960px;width:100%;margin:auto}
-.on-btn,.on-root select,.on-root input:not([type=range]) {font:inherit;min-height:44px;border:2px solid #0b2a24;border-radius:10px;padding:6px 12px;color:#0b2a24;background:#fff4dc}
-.on-btn {cursor:pointer;font-weight:700;box-shadow:0 3px 0 #0b2a24}
-.on-btn:disabled {opacity:.55;cursor:default}
-.on-btn.active {background:#ffc93c}
-.on-chip,.on-summary {background:#00453a;border-radius:10px;padding:6px 12px}
-.on-content,.on-list {min-height:0;overflow:auto}
-.on-content {display:flex;flex-direction:column;gap:8px}
-.on-list {display:flex;flex-direction:column;gap:6px;flex:1}
-.on-players {padding:4px}
-.on-player {background:#fff4dc;color:#0b2a24;border-radius:10px;padding:4px 8px;flex-wrap:nowrap}
-.on-player.self {outline:3px solid #ffc93c}
-.on-player.blue {border-left:6px solid #1fa9e0}
-.on-player.red {border-left:6px solid #f42a41}
-.on-portrait,.on-portrait canvas {display:inline-flex;width:40px;height:40px;border-radius:50%;overflow:hidden;align-items:center;justify-content:center;flex-shrink:0}
-.on-room-code,.on-countdown {font-size:clamp(24px,5vw,48px);color:#ffc93c;letter-spacing:.1em}
-.on-code {width:48px;text-align:center;text-transform:uppercase}
-.on-form {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;align-items:end}
-.on-field {display:flex;flex-direction:column;gap:2px}
-.on-form .on-choices:nth-child(2) {grid-column:1/-1}
-.on-choice-row {display:flex;gap:6px;flex-wrap:wrap}
-.on-choice-row .on-btn[aria-pressed=true] {background:#ffc93c}
-.on-choice-row canvas {display:block;width:clamp(54px,10vw,100px);height:auto;margin:auto}
-.on-choices {min-width:0}
-.on-countdown {position:fixed;inset:0;display:grid;place-items:center;background:#04382fee;font-size:clamp(64px,18vw,180px);pointer-events:none}
-.on-modal {position:absolute;inset:0;background:#0b2a24bb;display:grid;place-items:center;padding:8px}
-.on-dialog {background:#006a4e;border:3px solid #0b2a24;border-radius:16px;padding:12px;max-height:100%;width:min(680px,100%);overflow:auto;display:flex;flex-direction:column;gap:8px}
-.on-message {min-height:1em;color:#ffc93c;flex-shrink:0}
-.on-clock-debug {position:absolute;right:8px;bottom:8px;z-index:2;background:#0b2a24;color:#fff4dc;padding:6px 10px;border-radius:8px;font:12px monospace}
-.on-clock-debug pre {margin:4px 0;white-space:pre-wrap}
-.on-pause-actions {display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
-.on-match-notice {position:fixed;inset:0;z-index:9000;display:grid;place-items:center;background:#04382f88;color:#fff4dc;font:700 36px sans-serif;pointer-events:none}
-.ping-good {color:#006a4e}.ping-mid {color:#805300}.ping-bad {color:#b3162a}
-@media(max-height:420px) {.on-root {padding:6px;gap:4px}.on-body {gap:4px}.on-portrait,.on-portrait canvas {width:32px;height:32px}}
-.on-result-head {display:flex;flex-direction:column;gap:4px}
-.on-results {display:flex;flex-direction:column;gap:4px;overflow:auto}
-.on-result-row {display:grid;align-items:center;gap:4px;background:#fff4dc;color:#0b2a24;border-radius:8px;padding:2px 6px}
-.on-result-row.head {background:transparent;color:#ffc93c;font-weight:700}
-.on-result-row.self {outline:3px solid #ffc93c}
-.on-result-row .on-portrait,.on-result-row .on-portrait canvas {width:30px;height:30px}
-@media(max-height:420px) {.on-result-row {padding:0 4px}.on-result-row .on-portrait,.on-result-row .on-portrait canvas {width:24px;height:24px}}
-.on-chat {position:fixed;left:50%;bottom:6px;transform:translateX(-50%);display:flex;gap:4px;z-index:60;max-width:96vw;flex-wrap:wrap;justify-content:center;pointer-events:none}
-.on-chat-btn {pointer-events:auto;font:700 13px "Hind Siliguri",sans-serif;color:#0b2a24;background:#fff4dc;border:2px solid #0b2a24;border-radius:10px;padding:4px 8px;min-height:34px;cursor:pointer;box-shadow:0 2px 0 #0b2a24}
-.on-chat-btn:active {transform:translateY(2px);box-shadow:none}
-@media(max-height:420px) {.on-chat {bottom:2px;gap:3px}.on-chat-btn {font-size:12px;padding:2px 6px;min-height:30px}}
+/* Online screens: centred, consistent layout for lobby, quick match, room setup and results. */
+.on-root {
+  position: fixed; inset: 0; z-index: 10000;
+  display: flex; flex-direction: column; gap: clamp(6px, 1.4vh, 12px);
+  padding: clamp(8px, 2vh, 18px) clamp(10px, 3vw, 28px);
+  box-sizing: border-box; overflow: hidden;
+  color: #fff4dc; font-family: "Hind Siliguri", sans-serif;
+  background: radial-gradient(ellipse at 50% 0%, #0e8d6b, #075a47 48%, #04382f 100%);
+}
+.on-root * { box-sizing: border-box; }
+.on-root.in-match { display: none; }
+.on-root h2, .on-root h3, .on-root h4, .on-root p { margin: 0; }
+.on-root button { font-family: inherit; }
+.online-scene #pickup-prompt { display: none !important; }
+
+/* Header: back on the left, title centred, status and player on the right. */
+.on-header {
+  flex: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center; gap: 8px; width: 100%; max-width: 1100px; margin: 0 auto;
+}
+.on-header .on-back { justify-self: start; }
+.on-title {
+  justify-self: center; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 800 clamp(17px, 4.2vh, 32px)/1.2 "Hind Siliguri", sans-serif; color: #ffc93c; text-align: center;
+}
+.on-header-right { justify-self: end; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.on-chip {
+  white-space: nowrap; font: 700 clamp(11px, 2.2vh, 14px) "Hind Siliguri", sans-serif;
+  padding: 4px 10px; border-radius: 999px; background: rgba(4, 27, 24, .45); color: #d7f3e8;
+}
+.on-me {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 150px;
+  font: 700 clamp(12px, 2.4vh, 16px) "Hind Siliguri", sans-serif;
+}
+.on-me-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.on-me .on-portrait, .on-me .on-portrait canvas { width: clamp(28px, 5vh, 38px); height: clamp(28px, 5vh, 38px); }
+
+/* Buttons with clear hover, press and focus feedback. */
+.on-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: clamp(36px, 6.2vh, 46px); padding: 6px 14px;
+  border: 2px solid #0b2a24; border-radius: 12px;
+  background: #fff4dc; color: #0b2a24; cursor: pointer;
+  font: 700 clamp(13px, 2.6vh, 17px)/1.25 "Hind Siliguri", sans-serif;
+  box-shadow: 0 3px 0 #0b2a24;
+  transition: transform .1s ease, background .12s ease, box-shadow .1s ease, filter .12s ease;
+}
+.on-btn:hover:not(:disabled) { background: #ffc93c; transform: translateY(-1px); box-shadow: 0 4px 0 #0b2a24; }
+.on-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #0b2a24; }
+.on-btn:focus-visible { outline: 3px solid #ffc93c; outline-offset: 2px; }
+.on-btn:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.on-btn.active, .on-btn[aria-pressed="true"] { background: #ffc93c; }
+.on-btn.on-primary {
+  background: linear-gradient(180deg, #ff5a6e 0%, #f42a41 50%, #d91f36 100%);
+  color: #fff4dc; box-shadow: 0 4px 0 #0b2a24, 0 8px 0 rgba(0, 0, 0, .18);
+}
+.on-btn.on-primary:hover:not(:disabled) { background: linear-gradient(180deg, #ff7284 0%, #ff3b52 50%, #e3273f 100%); box-shadow: 0 5px 0 #0b2a24, 0 9px 0 rgba(0, 0, 0, .18); filter: none; }
+.on-btn.on-primary:active:not(:disabled) { box-shadow: 0 1px 0 #0b2a24; }
+.on-big { min-height: clamp(44px, 8vh, 58px); padding: 8px 28px; font-size: clamp(16px, 3.4vh, 22px); border-radius: 999px; }
+.on-ico { display: inline-flex; align-items: center; justify-content: center; width: 1.2em; height: 1.2em; flex: 0 0 auto; }
+.on-ico svg { display: block; width: 100%; height: 100%; }
+
+/* Body and tabs */
+.on-body {
+  flex: 1 1 auto; min-height: 0; width: 100%; max-width: 880px; margin: 0 auto;
+  display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: clamp(8px, 1.6vh, 14px);
+}
+.on-body > p { text-align: center; }
+.on-wait { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; font-size: clamp(13px, 2.8vh, 18px); }
+.on-tabs {
+  display: flex; gap: 6px; align-self: center; justify-content: center; max-width: 100%;
+  padding: 5px; border-radius: 16px; background: rgba(4, 27, 24, .35);
+}
+.on-tab { background: transparent; color: #fff4dc; border-color: transparent; box-shadow: none; white-space: nowrap; }
+.on-tab:hover:not(:disabled) { background: rgba(255, 244, 220, .16); box-shadow: none; transform: none; }
+.on-tab.active, .on-tab[aria-pressed="true"] { background: #ffc93c; color: #0b2a24; border-color: #0b2a24; box-shadow: 0 2px 0 #0b2a24; }
+.on-content { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+
+/* Quick match hero and code entry */
+.on-quick {
+  display: flex; flex-direction: column; align-items: center; gap: clamp(6px, 1.4vh, 12px);
+  width: 100%; max-width: 560px; margin: 0 auto; padding: clamp(12px, 2.6vh, 22px) clamp(14px, 3vw, 26px);
+  border: 2px solid rgba(255, 244, 220, .28); border-radius: 20px; background: rgba(4, 27, 24, .3);
+  text-align: center;
+}
+.on-quick h3 { font: 800 clamp(18px, 4vh, 28px)/1.2 "Hind Siliguri", sans-serif; color: #ffc93c; }
+.on-quick-sub { font-size: clamp(12px, 2.4vh, 16px); line-height: 1.5; color: #d7f3e8; }
+.on-quick-art {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: clamp(46px, 10vh, 70px); height: clamp(46px, 10vh, 70px);
+  border-radius: 50%; border: 2px solid #0b2a24; background: #ffc93c; color: #0b2a24; box-shadow: 0 3px 0 #0b2a24;
+}
+.on-quick-art .on-ico { width: 58%; height: 58%; }
+.on-code-form { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.on-code {
+  width: clamp(44px, 8vh, 56px); height: clamp(46px, 8vh, 58px); text-align: center; text-transform: uppercase;
+  font: 800 clamp(20px, 4.4vh, 28px)/1 "Hind Siliguri", sans-serif;
+  color: #0b2a24; background: #fffaf0; border: 2px solid #0b2a24; border-radius: 12px; box-shadow: 0 3px 0 #0b2a24;
+}
+.on-code:focus { outline: none; border-color: #ffc93c; box-shadow: 0 0 0 3px rgba(255, 201, 60, .55), 0 3px 0 #0b2a24; }
+
+/* Room settings form */
+.on-form { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow: auto; padding: 2px; }
+.on-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; align-items: stretch; }
+.on-section {
+  display: flex; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0;
+  padding: 8px 10px 10px; border: 2px solid rgba(255, 244, 220, .24); border-radius: 14px; background: rgba(4, 27, 24, .3);
+}
+.on-section-wide { grid-column: 1 / -1; }
+.on-section > h4 {
+  display: flex; align-items: center; gap: 6px; font: 700 clamp(12px, 2.2vh, 14px) "Hind Siliguri", sans-serif; color: #ffc93c;
+}
+.on-section > h4 .on-ico { width: 1.1em; height: 1.1em; }
+.on-choice-row { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
+.on-choice-row .on-btn { flex: 1 1 auto; padding-inline: 8px; }
+.on-save { align-self: center; min-width: 180px; border-radius: 999px; }
+.on-map-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 100%; }
+.on-map-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; padding: 5px;
+  border: 2px solid #0b2a24; border-radius: 12px; background: #fff4dc; color: #0b2a24;
+  font: 700 clamp(11px, 2vh, 13px) "Hind Siliguri", sans-serif; cursor: pointer; box-shadow: 0 3px 0 #0b2a24;
+  transition: transform .1s ease, background .12s ease, box-shadow .1s ease;
+}
+.on-map-btn canvas { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 7px; border: 1px solid #0b2a24; background: #04382f; }
+.on-map-btn:hover { background: #fff3cf; transform: translateY(-1px); }
+.on-map-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #0b2a24; }
+.on-map-btn:focus-visible { outline: 3px solid #ffc93c; outline-offset: 2px; }
+.on-map-btn[aria-pressed="true"] { background: #ffc93c; box-shadow: 0 0 0 2px #ffc93c, 0 3px 0 #0b2a24; }
+.on-stepper { width: 100%; justify-content: space-between; gap: 6px; }
+.on-stepper .step-val { flex: 1 1 auto; color: #fff4dc; min-width: 0; }
+.on-stepper .step-btn { width: clamp(34px, 6vh, 42px); height: clamp(34px, 6vh, 42px); }
+
+/* Lobby and players */
+.on-lobby-head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; flex: 0 0 auto; }
+.on-room-code { font: 800 clamp(22px, 5vh, 40px)/1.1 "Hind Siliguri", sans-serif; color: #ffc93c; letter-spacing: .08em; }
+.on-lobby-tools { gap: 6px; }
+.on-summary {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 10px;
+  padding: 5px 12px; border-radius: 999px; background: rgba(4, 27, 24, .35);
+  font: 600 clamp(11px, 2.2vh, 14px) "Hind Siliguri", sans-serif; color: #d7f3e8;
+}
+.on-summary-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.on-summary-item .on-ico { width: 1.15em; height: 1.15em; color: #ffc93c; }
+.on-lobby-note { text-align: center; font: 600 clamp(12px, 2.4vh, 15px) "Hind Siliguri", sans-serif; color: #d7f3e8; }
+.on-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: auto; flex: 1 1 auto; }
+.on-players { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; align-content: start; padding: 2px; }
+.on-players > h3 { grid-column: 1 / -1; margin: 2px 0 0; font: 700 clamp(12px, 2.2vh, 14px) "Hind Siliguri", sans-serif; color: #ffc93c; }
+.on-quick-players { flex: 0 1 auto; width: 100%; max-width: 760px; margin: 0 auto; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.on-player {
+  display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px 8px;
+  border-radius: 12px; background: #fff4dc; color: #0b2a24;
+}
+.on-player.self { outline: 3px solid #ffc93c; }
+.on-player.blue { border-left: 6px solid #1fa9e0; }
+.on-player.red { border-left: 6px solid #f42a41; }
+.on-pname { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.on-pstat { flex: 0 0 auto; font-size: .84em; font-weight: 700; white-space: nowrap; }
+.on-player .on-btn { min-height: 30px; padding: 2px 8px; font-size: .82em; border-radius: 8px; flex: 0 0 auto; }
+.on-portrait, .on-portrait canvas { display: inline-flex; width: clamp(30px, 5.6vh, 40px); height: clamp(30px, 5.6vh, 40px); border-radius: 50%; overflow: hidden; align-items: center; justify-content: center; flex-shrink: 0; }
+.on-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; flex: 0 0 auto; }
+.on-message { min-height: 1.1em; flex: 0 0 auto; text-align: center; font-size: clamp(12px, 2.2vh, 14px); color: #ffc93c; }
+
+/* Popups */
+.on-modal { position: fixed; inset: 0; z-index: 10001; display: grid; place-items: center; padding: 12px; background: rgba(11, 42, 36, .78); }
+.on-dialog {
+  display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); max-height: 92vh; overflow: auto;
+  padding: 14px; border: 3px solid #0b2a24; border-radius: 18px; background: #075a47; box-shadow: 0 8px 0 #0b2a24;
+}
+.on-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.on-dialog h3 { font: 800 clamp(16px, 3.4vh, 22px) "Hind Siliguri", sans-serif; color: #ffc93c; }
+
+/* Countdown and match fallback screen */
+.on-countdown { position: fixed; inset: 0; display: grid; place-items: center; background: #04382fee; font: 800 clamp(64px, 18vw, 180px) "Hind Siliguri", sans-serif; color: #ffc93c; pointer-events: none; }
+.on-body > h2 { text-align: center; font: 800 clamp(18px, 4vh, 28px) "Hind Siliguri", sans-serif; color: #ffc93c; }
+
+/* Results */
+.on-result-head { gap: 4px; }
+.on-result-title { font: 800 clamp(20px, 4.4vh, 32px) "Hind Siliguri", sans-serif; color: #ffc93c; }
+.on-results { display: flex; flex-direction: column; gap: 4px; overflow: auto; min-height: 0; flex: 1 1 auto; width: 100%; }
+.on-result-row { display: grid; align-items: center; gap: 4px; background: #fff4dc; color: #0b2a24; border-radius: 10px; padding: 3px 8px; font-size: clamp(12px, 2.2vh, 15px); }
+.on-result-row.head { background: transparent; color: #ffc93c; font-weight: 700; }
+.on-result-row.self { outline: 3px solid #ffc93c; }
+.on-result-row .on-portrait, .on-result-row .on-portrait canvas { width: clamp(24px, 4.6vh, 32px); height: clamp(24px, 4.6vh, 32px); }
+.on-result-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.on-pause-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.on-match-notice { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: #04382f88; color: #fff4dc; font: 700 clamp(24px, 6vh, 40px) "Hind Siliguri", sans-serif; pointer-events: none; }
+.on-clock-debug { position: absolute; right: 8px; bottom: 8px; z-index: 2; background: #0b2a24; color: #fff4dc; padding: 6px 10px; border-radius: 8px; font: 12px monospace; }
+.on-clock-debug pre { margin: 4px 0; white-space: pre-wrap; }
+.ping-good { color: #006a4e; } .ping-mid { color: #805300; } .ping-bad { color: #b3162a; }
+
+/* Quick chat during a match */
+.on-chat { position: fixed; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; gap: 4px; z-index: 60; max-width: 96vw; flex-wrap: wrap; justify-content: center; pointer-events: none; }
+.on-chat-btn { pointer-events: auto; font: 700 13px "Hind Siliguri", sans-serif; color: #0b2a24; background: #fff4dc; border: 2px solid #0b2a24; border-radius: 10px; padding: 4px 8px; min-height: 34px; cursor: pointer; box-shadow: 0 2px 0 #0b2a24; }
+.on-chat-btn:hover { background: #ffc93c; }
+.on-chat-btn:active { transform: translateY(2px); box-shadow: none; }
+
+/* Short landscape phones */
+@media (max-height: 460px) {
+  .on-root { padding: 6px 10px; gap: 4px; }
+  .on-body { gap: 6px; }
+  .on-tabs { padding: 3px; }
+  .on-tab { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+  .on-btn { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+  .on-big { min-height: 40px; padding: 5px 22px; font-size: 16px; }
+  .on-quick { padding: 8px 14px; gap: 5px; }
+  .on-quick-art { display: none; }
+  .on-form { gap: 6px; }
+  .on-form-grid { gap: 6px; }
+  .on-section { padding: 5px 8px 6px; gap: 4px; }
+  .on-map-btn { padding: 3px; }
+  .on-chip { padding: 2px 8px; }
+  .on-message { min-height: .9em; }
+}
+@media (max-width: 640px) {
+  .on-header { grid-template-columns: auto 1fr auto; }
+  .on-header .on-back span:last-child { display: none; }
+  .on-header .on-back { padding-inline: 10px; }
+  .on-me-name { display: none; }
+  .on-map-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .on-players { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .on-result-row { grid-template-columns: 26px 32px minmax(50px, 1fr) 42px 34px 40px 48px !important; }
+}

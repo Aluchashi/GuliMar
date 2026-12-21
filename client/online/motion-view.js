@@ -93,9 +93,11 @@ export class MotionView {
       const pk=this.pickups.find(p=>p.i===m.i);if(pk) {pk.active=false;if(m.w) pk.weapon=m.w;}
       if(m.by===this.meSlot) {
         if(m.ty==='health') this.self.hp=m.hp??this.self.hp;
-        const w=m.w&&WEAPONS[m.w];
-        this.feed.unshift({text:m.ty==='weapon'&&w?'পেলি '+w.name+'!':m.ty==='health'?'স্বাস্থ্য কিট! +৫০':'জ্বালানি ভরা!',color:'#ffc93c',t:0,dedupe:''});
-        this.feed=this.feed.slice(0,5);
+        // Gun pickups show no text on top; health and fuel keep their message.
+        if(m.ty!=='weapon') {
+          this.feed.unshift({text:m.ty==='health'?'স্বাস্থ্য কিট! +৫০':'জ্বালানি ভরা!',color:'#ffc93c',t:0,dedupe:''});
+          this.feed=this.feed.slice(0,5);
+        }
         this.sound('pickup');
       }
     } else if(type==='pickup_spawn') {

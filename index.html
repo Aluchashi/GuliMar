@@ -5,15 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>গুলিমার — Guli Mar</title>
   <link rel="stylesheet" href="style.css?v=26" />
-  <link rel="stylesheet" href="style-refinements.css?v=5" />
-  <link rel="stylesheet" href="style-menu.css?v=3" />
-  <link rel="stylesheet" href="client/online/online.css" />
+  <link rel="stylesheet" href="style-refinements.css?v=6" />
+  <link rel="stylesheet" href="style-menu.css?v=4" />
+  <link rel="stylesheet" href="client/online/online.css?v=2" />
 </head>
 <body>
   <canvas id="scene-backdrop" width="160" height="90" aria-hidden="true"></canvas>
   <canvas id="game" aria-label="গুলিমার খেলার পর্দা"></canvas>
   <button id="match-pause" class="match-pause hidden" type="button">Ⅱ বিরতি</button>
-  <button id="pickup-prompt" class="pickup-prompt hidden" type="button" aria-label="সুইচ">সুইচ</button>
+  <button id="pickup-prompt" class="pickup-prompt hidden" type="button" aria-label="অস্ত্র বদল">
+    <canvas class="pickup-skin" id="pickup-skin-from" width="120" height="84" aria-hidden="true"></canvas>
+    <span class="pickup-swap" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 8h13l-3.2-3.2M20 16H7l3.2 3.2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <canvas class="pickup-skin" id="pickup-skin-to" width="120" height="84" aria-hidden="true"></canvas>
+  </button>
 
   <div id="touch">
     <div class="tjoy tleft" id="joy-move">
@@ -113,6 +117,6 @@
   <script src="js/mapart.js?v=26"></script>
   <script src="js/progress.js?v=27"></script>
   <script src="collision-loader.js"></script>
-  <script type="module" src="client/online/ui.js"></script>
+  <script type="module" src="client/online/ui.js?v=2"></script>
 </body>
 </html>

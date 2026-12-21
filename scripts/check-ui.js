@@ -141,10 +141,18 @@ async function main() {
       s.player.x = pad.x; s.player.y = pad.y - 20;
       s.camera.x = pad.x - 600; s.camera.y = pad.y - 300; s.zoom = 1;
       const r = canvas.getBoundingClientRect();
+      // Left end button: launch left.
+      canvas.dispatchEvent(new PointerEvent('pointerdown', {
+        bubbles: true, clientX: r.left + (600 - pad.r - 15) * r.width / canvas.width,
+        clientY: r.top + 280 * r.height / canvas.height
+      }));
+      const padLeft = pad.direction === -1;
+      // Right end button: launch right.
       canvas.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, clientX: r.left + (600 + pad.r + 15) * r.width / canvas.width,
         clientY: r.top + 280 * r.height / canvas.height
       }));
+      const padRight = pad.direction === 1;
       const rr = canvas.getBoundingClientRect();
       canvas.dispatchEvent(new PointerEvent('pointerdown', {
         bubbles: true, pointerType: 'touch', clientX: rr.left + (canvas.width - 48) * rr.width / canvas.width,
@@ -154,12 +162,13 @@ async function main() {
       if (modal) modal.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       const settingsStayed = !!modal && !modal.classList.contains('hidden');
       if (settingsStayed) document.querySelector('#modal-close').click();
-      return JSON.stringify({ noAutoPickup: stayed, explicitPickup: picked, zoom: s.zoomTarget, bots: s.fighters.length - 1, padSwitch: pad.direction === -1, settingsStayed });
+      return JSON.stringify({ noAutoPickup: stayed, explicitPickup: picked, zoom: s.zoomTarget, bots: s.fighters.length - 1, padLeft, padRight, settingsStayed });
     })()`, returnByValue: true });
     console.log('Simulation:', simulation.result.value);
     if (!simulation.result.value || !simulation.result.value.includes('"explicitPickup":true') ||
         !simulation.result.value.includes('"noAutoPickup":true') || !simulation.result.value.includes('"zoom":4') ||
-        !simulation.result.value.includes('"bots":2') || !simulation.result.value.includes('"padSwitch":true') ||
+        !simulation.result.value.includes('"bots":2') || !simulation.result.value.includes('"padLeft":true') ||
+        !simulation.result.value.includes('"padRight":true') ||
         !simulation.result.value.includes('"settingsStayed":true')) process.exitCode = 1;
     if (process.env.GULI_GAME_SCREENSHOT) {
       await call('Runtime.evaluate', { expression: `(() => {

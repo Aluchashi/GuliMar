@@ -55,10 +55,10 @@ globalThis.createGuliOnlineScene=function(ctx) {
     if(!paused && !rotatePaused) {
       if(!self.dead) {
         aimFor(s,p);
+        p.left=Math.cos(p.aim)<0;
         let move=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
         if(isTouch && Math.abs(touch.moveX)>.24) move=touch.moveX;
         const jet=keys.KeyW||keys.Space||keys.ArrowUp||(isTouch && touch.jet);
-        if(move) p.left=move<0;
         step(p,move,jet,dt);effects(dt);
         v.applyCarrierPenalty(p,dt);
         v.setSelfPos(p);
@@ -155,8 +155,16 @@ globalThis.createGuliOnlineScene=function(ctx) {
     for(const g of v.gas) {
       const now=v.now(),age=Math.min(1,(now-(g.until-5600))/500);
       const rr=34+(g.r-34)*(1-(1-Math.max(0,age))*(1-Math.max(0,age)));
-      canvas.globalAlpha=0.4;canvas.fillStyle='#7bd93a';
-      canvas.beginPath();canvas.arc(g.x,g.y,rr,0,Math.PI*2);canvas.fill();canvas.globalAlpha=1;
+      const grd=canvas.createRadialGradient(g.x,g.y,rr*0.12,g.x,g.y,rr);
+      grd.addColorStop(0,'rgba(160,245,90,0.46)');
+      grd.addColorStop(0.55,'rgba(110,205,55,0.30)');
+      grd.addColorStop(1,'rgba(70,150,30,0)');
+      canvas.fillStyle=grd;
+      canvas.beginPath();canvas.ellipse(g.x,g.y,rr,rr*0.85,0,0,Math.PI*2);canvas.fill();
+      canvas.strokeStyle='rgba(200,245,96,0.95)';canvas.lineWidth=3;
+      canvas.setLineDash([12,9]);canvas.lineDashOffset=-(now/1000)*28;
+      canvas.beginPath();canvas.ellipse(g.x,g.y,rr,rr*0.85,0,0,Math.PI*2);canvas.stroke();
+      canvas.setLineDash([]);
     }
     for(const e of v.effects) {
       const k=Math.min(1,e.t/e.life);

@@ -1,5 +1,6 @@
 import {randomInt} from 'node:crypto';
-import {CODE_ALPHABET,DEFAULT_SETTINGS,MAP_CATALOG,COUNTDOWN_SECONDS,RECONNECT_MS} from '../../shared/constants.js';
+import {CODE_ALPHABET,DEFAULT_SETTINGS,MAP_CATALOG,COUNTDOWN_SECONDS,RECONNECT_MS,MAX_PLAYERS} from '../../shared/constants.js';
+const QUICK_RESTART_MS=12000;
 import {validate} from '../../shared/protocol.js';
 import {LIMITS} from '../../shared/config.js';
 export class RoomManager {
@@ -37,6 +38,7 @@ export class RoomManager {
     r.players.push(p);
     if(r.state==='running') this.hooks.join?.(r,p);
     this.touch(r);
+    this.maybeQuick(r);
   }
   // A running team player's team can only be assigned by the server: auto-balance.
   smallerActive(r) {return this.smaller(r);}
@@ -54,11 +56,32 @@ export class RoomManager {
     this.add(r,p);return null;
   }
   activeCount(r) {return r.players.filter(p=>!p.disconnected).length;}
+  // Quick match uses one shared auto-start lobby for random players, not a personal room.
   quick(p) {
     if(p.room) return 'already_in_room';
-    const r=[...this.rooms.values()].filter(r=>r.settings.isPublic && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers)
-      .sort((a,b)=>(a.state==='lobby'?0:1)-(b.state==='lobby'?0:1)||b.players.length-a.players.length)[0];
-    return r?this.join(p,r.code):this.create(p);
+    const r=[...this.rooms.values()].find(r=>r.quick && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers);
+    if(r) return this.join(p,r.code);
+    const map=MAP_CATALOG[randomInt(MAP_CATALOG.length)];
+    const err=this.create(p,{mode:'solo',mapId:map.id,maxPlayers:MAX_PLAYERS,timeLimitSec:600,scoreLimit:300,isPublic:false});
+    if(err) return err;
+    const room=this.rooms.get(p.room);room.quick=true;
+    this.log('quick_room_created',{code:room.code,map:map.id});
+    return null;
+  }
+  // A shared quick lobby starts by itself as soon as two players are online.
+  maybeQuick(r) {
+    if(!r.quick) return;
+    const active=this.activeCount(r);
+    if(r.state==='lobby' && active>=2) {
+      clearTimeout(r.autoTimer);r.autoTimer=null;
+      r.state='countdown';r.endsAt=Date.now()+COUNTDOWN_SECONDS*1000;
+      clearTimeout(r.timer);
+      r.timer=setTimeout(()=>{if(r.state==='countdown'){r.state='running';this.hooks.start?.(r);this.touch(r);}},COUNTDOWN_SECONDS*1000);
+      r.timer.unref?.();
+      this.touch(r);
+    } else if(r.state==='countdown' && active<2) {
+      clearTimeout(r.timer);r.state='lobby';r.endsAt=0;this.touch(r);
+    }
   }
   touch(r) {r.lastActivityAt=Date.now();this.notify(r);}
   // Socket closed: keep the seat, team, slot and score for a reconnect window.
@@ -76,6 +99,7 @@ export class RoomManager {
       if(next) {r.hostId=next.id;next.ready=true;}
     }
     this.touch(r);
+    this.maybeQuick(r);
   }
   remove(p) {
     const r=this.rooms.get(p.room);p.room=null;p.ready=false;p.team=null;
@@ -92,15 +116,22 @@ export class RoomManager {
     }
     if(r.state==='countdown') {clearTimeout(r.timer);r.state='lobby';}
     this.touch(r);
+    this.maybeQuick(r);
   }
   close(r,reason) {
-    clearTimeout(r.timer);this.hooks.stop?.(r);this.rooms.delete(r.code);
+    clearTimeout(r.timer);clearTimeout(r.autoTimer);this.hooks.stop?.(r);this.rooms.delete(r.code);
     for(const x of r.players) {clearTimeout(x.resumeTimer);x.room=null;this.hooks.gone?.(x);}
     this.log('room_closed',{code:r.code,reason});
   }
   finish(r) {
     clearTimeout(r.timer);this.hooks.stop?.(r);r.state='lobby';
     r.players.forEach(p=>p.ready=p.id===r.hostId);this.touch(r);
+    // Shared quick lobbies show the results for a while, then start the next match.
+    if(r.quick) {
+      clearTimeout(r.autoTimer);
+      r.autoTimer=setTimeout(()=>{r.autoTimer=null;if(this.rooms.has(r.code) && r.state==='lobby') this.maybeQuick(r);},QUICK_RESTART_MS);
+      r.autoTimer.unref?.();
+    }
   }
   startReason(r) {
     if(r.players.length<2) return 'not_enough_players';
@@ -155,12 +186,12 @@ export class RoomManager {
     this.touch(r);return null;
   }
   list() {
-    return [...this.rooms.values()].filter(r=>r.settings.isPublic && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers)
+    return [...this.rooms.values()].filter(r=>!r.quick && r.settings.isPublic && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers)
       .sort((a,b)=>b.players.length-a.players.length).slice(0,20)
       .map(r=>({code:r.code,mapId:r.settings.mapId,mode:r.settings.mode,players:this.activeCount(r),maxPlayers:r.settings.maxPlayers,hostName:r.players.find(p=>p.id===r.hostId)?.name||''}));
   }
   snapshot(r) {
-    return {t:'lobby_state',code:r.code,state:r.state,hostId:r.hostId,settings:r.settings,
+    return {t:'lobby_state',code:r.code,state:r.state,hostId:r.hostId,settings:r.settings,...(r.quick?{quick:true}:{}),
       players:r.players.map(({id,name,characterId,team,ready,pingMs,disconnected})=>({id,name,characterId,team,ready,pingMs,...(disconnected?{offline:true}:{})})),serverTime:Date.now()};
   }
   cleanup(now=Date.now()) {
