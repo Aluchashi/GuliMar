@@ -113,7 +113,7 @@ function render() {
   if(!root) return;
   const body=shell(screen==='online'?'পতাকা তুলে ধরো':screen==='lobby'?'লবি':screen==='results'?'ফলাফল':'ম্যাচ');
   if(status!=='ready') {
-    body.append(el('p',status==='waking'?'সার্ভার জাগছে... ১ মিনিট পর্যন্ত লাগতে পারে':
+    body.append(el('p',status==='waking'?'সার্ভার জাগছে, একটু অপেক্ষা করো':
       status==='reconnecting'?'আবার কানেক্ট হচ্ছে...':status==='closed'?'কানেকশন নেই':'কানেক্ট হচ্ছে...'));
     body.append(button(status==='closed'?'আবার চেষ্টা করো':'বাতিল',()=>{
       if(status!=='closed') back();

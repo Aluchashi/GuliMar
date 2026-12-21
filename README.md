@@ -37,7 +37,15 @@
 - সেটিংস থেকে টাচ কন্ট্রোলের আকার ও অবস্থান সাজান।
 - ম্যাচের টাইম কার্ডে ট্যাপ করে স্কোর দেখুন।
 
-চারটি ম্যাপ ও বট মোড উপলব্ধ। LAN এবং অনলাইন মোড আসন্ন।
+চারটি ম্যাপ, বট মোড ও অনলাইন মোড উপলব্ধ। ONLINE স্ক্রিনে যাওয়ার পর রুম খুলে বা কোড দিয়ে বন্ধুদের সঙ্গে খেলুন, অথবা **খেলা খুঁজো** চেপে দ্রুত খেলা শুরু করুন।
+
+## অনলাইন খেলা
+
+- অনলাইন সার্ভার Render-এ চলে (`wss://guli-mar-server.onrender.com`)।
+- ফ্রি সার্ভার ১৫ মিনিট কেউ না খেললে ঘুমিয়ে পড়ে। প্রথম খেলোয়াড় ONLINE স্ক্রিন খুললে **সার্ভার জাগছে, একটু অপেক্ষা করো** দেখাবে; সাধারণত ১ মিনিটের মধ্যে জেগে যায়।
+- সার্ভার রিস্টার্ট হলে খোলা রুম মুছে যায়।
+- কানেকশন ও সার্ভার পরীক্ষা করতে: `npm run check:online <wss-url> --origin <origin> --wait 120`।
+- Render-এ পড়ানোর ধাপ: [docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md)।
 
 ## সোর্স থেকে Android বিল্ড
 
@@ -49,7 +57,14 @@ npm ci
 npm run apk
 ```
 
-বিল্ডে `build/GuliMar-debug.apk` তৈরি হবে। প্রকাশের জন্য যাচাই করে `build/GuliMar.apk` নামে রাখুন। SDK সেটআপের বিস্তারিত [BUILD_ANDROID.md](BUILD_ANDROID.md)-এ আছে।
+জানা থাকুক: APK থেকে `https://gulimar.vercel.app/config.json` পড়া হয়, তাই দূরের সার্ভারের ঠিকানা বদলাতে হলে শুধু `config.json` বদলে push করলেই যথেষ্ট।
+
+```powershell
+$env:GULIMAR_WEB_ORIGIN="https://gulimar.vercel.app"
+npm run apk
+```
+
+বিল্ডে `build/GuliMar-debug.apk` তৈরি হবে এবং সেটি `build/GuliMar.apk` নামেও কপি হবে। SDK সেটআপের বিস্তারিত [BUILD_ANDROID.md](BUILD_ANDROID.md)-এ আছে।
 
 ## প্রকল্পের ফোল্ডার
 
@@ -60,4 +75,8 @@ npm run apk
 | `android/` | Android প্রজেক্ট |
 | `docs/screenshots/` | README-এর স্ক্রিনশট |
 | `docs/screenshots/archive/` | পুরোনো HUD ও পরীক্ষার ছবি |
-| `build/GuliMar.apk` | ডাউনলোডের APK |
+| `build/GuliMar.apk` | ডাউনলোডের APK (সর্বশেষ বিল্ড) |
+| `build/GuliMar-debug.apk` | বিল্ডের মূল debug APK |
+| `config.json` | অনলাইন সার্ভারের ঠিকানা |
+| `server/` | অনলাইন সার্ভার |
+| `docs/DEPLOY_RENDER.md` | Render-এ সার্ভার পড়ানোর বাংলা গাইড |

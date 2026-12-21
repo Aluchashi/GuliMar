@@ -10,12 +10,29 @@ export class NetClient extends EventTarget {
   status(state) {this.state=state;this.emit('status',state);}
   connect() {
     const g=++this.generation;
+    let health;
     try {
-      const health=new URL(this.url);
+      health=new URL(this.url);
       health.protocol=health.protocol==='wss:'?'https:':'http:';health.pathname='/health';health.search='';
-      fetch(health,{mode:'no-cors',cache:'no-store'}).catch(()=>{});
     } catch {this.status('closed');return;}
-    this.open(g,Date.now()+90000,0);
+    this.wake(g,health.href,Date.now()+120000);
+  }
+  // A sleeping free server must answer /health before the socket is opened.
+  async wake(g,url,deadline) {
+    if(g!==this.generation) return;
+    this.status('waking');
+    while(g===this.generation) {
+      const controller=new AbortController();
+      this.wakeAbort=controller;
+      const timer=setTimeout(()=>controller.abort(),8000);
+      let awake=false;
+      try {await fetch(url,{mode:'no-cors',cache:'no-store',signal:controller.signal});awake=true;} catch {}
+      clearTimeout(timer);
+      if(g!==this.generation) return;
+      if(awake) {this.open(g,Date.now()+90000,0);return;}
+      if(Date.now()>=deadline) {this.status('closed');return;}
+      await new Promise(r=>{this.wakeTimer=setTimeout(r,1500);});
+    }
   }
   open(g,deadline,reconnect) {
     if(g!==this.generation) return;
@@ -86,7 +103,7 @@ export class NetClient extends EventTarget {
     try {this.ws.send(encode({t,...data}));return true;} catch {return false;}
   }
   close() {
-    ++this.generation;clearTimeout(this.retryTimer);clearTimeout(this.handshake);this.stopPings();
+    ++this.generation;clearTimeout(this.retryTimer);clearTimeout(this.handshake);clearTimeout(this.wakeTimer);this.wakeAbort?.abort();this.stopPings();
     this.ws?.close();this.wasReady=false;this.status('closed');
   }
 }

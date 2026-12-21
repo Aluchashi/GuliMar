@@ -32,7 +32,7 @@ off in production unless an origin-less client is intentionally supported.
 
 ## Render
 
-The root  blueprint sets these values. Or create a Web Service
+The root `render.yaml` blueprint sets these values. Or create a Web Service
 from the repository root. Use Singapore if it is suitable
 for your players. Set the build command to `npm --prefix server ci` and the
 start command to `node server/src/index.js`. Set `NODE_ENV=production` and

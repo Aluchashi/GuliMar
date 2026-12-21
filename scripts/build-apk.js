@@ -13,4 +13,7 @@ const source = path.join(root, 'android/app/build/outputs/apk/debug/app-debug.ap
 const target = path.join(root, 'build/GuliMar-debug.apk');
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.copyFileSync(source, target);
+const download = path.join(root, 'build/GuliMar.apk');
+fs.copyFileSync(source, download);
 console.log(`APK: ${target} (${fs.statSync(target).size} bytes)`);
+console.log(`APK: ${download} (${fs.statSync(download).size} bytes)`);
