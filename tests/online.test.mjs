@@ -65,7 +65,7 @@ test('JSON collision matches every original rectangle and character catalog',()=
     assert.deepEqual(checkMap(json,{allowLegacyOverlaps:true}),[]);
   }
   const context={};
-  require('node:vm').runInNewContext(readFileSync(new URL('../js/characters.js',import.meta.url),'utf8'),context);
+  require('node:vm').runInNewContext(readFileSync(new URL('../client/characters/catalog.js',import.meta.url),'utf8'),context);
   assert.deepEqual(CHARACTER_IDS,Array.from(context.GULI_CHARACTERS,c=>c.id));
 });
 test('room lifecycle, settings, balance, host migration and start conditions',()=>{

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const progress = require('../js/progress.js');
+const progress = require('../client/progress/history.js');
 
 function memoryStorage() {
   const data = new Map();

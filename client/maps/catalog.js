@@ -1,7 +1,7 @@
 /* Guli Mar — map data for the 4 deshi playgrounds (blocks, spawns, pickups, kits, fuel, jump pads, ziplines, water).
    Authored top-left origin in design units: 1 unit = 1280/90 px, so one camera view is 90 x 50.6 units at zoom 1.
    Coordinates below are [x, y, w, h] in units measured from the top-left of each map.
-   Loaded before js/game.js (and js/mapart.js reads the same unit scale). */
+   Loaded before the runtime and map art renderer. */
 window.GULI_MAPS = (function () {
   'use strict';
 

@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path $PSScriptRoot -Parent
-$source = [System.Drawing.Bitmap]::new((Join-Path $root 'character/1.দুর্জয়.png'))
+$source = [System.Drawing.Bitmap]::new((Join-Path $root 'art/characters/reference/1.দুর্জয়.png'))
 $crop = [System.Drawing.Bitmap]::new(456, 485, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $g = [System.Drawing.Graphics]::FromImage($crop)
 $g.DrawImage($source, [System.Drawing.Rectangle]::new(0,0,456,485), [System.Drawing.Rectangle]::new(1080,45,456,485), [System.Drawing.GraphicsUnit]::Pixel)

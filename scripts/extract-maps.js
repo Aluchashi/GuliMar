@@ -3,7 +3,7 @@ const fs=require('node:fs'), vm=require('node:vm'), path=require('node:path');
 const root=path.resolve(__dirname,'..');
 function originalMaps() {
   const context={window:{}};
-  vm.runInNewContext(fs.readFileSync(path.join(root,'js/maps.js'),'utf8'),context);
+  vm.runInNewContext(fs.readFileSync(path.join(root,'client/maps/catalog.js'),'utf8'),context);
   return JSON.parse(JSON.stringify(context.window.GULI_MAPS));
 }
 function extract(m) {

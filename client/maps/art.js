@@ -1,5 +1,5 @@
 /* Guli Mar — canvas art for the four deshi maps (blocks, backgrounds, water, scenery, pads, ziplines, thumbnails).
-   Loaded before js/game.js; game.js calls into window.GULI_MAPART. No per-frame allocations in hot loops. */
+   Loaded before the runtime, which calls window.GULI_MAPART. No per-frame allocations in hot loops. */
 window.GULI_MAPART = (function () {
   'use strict';
 

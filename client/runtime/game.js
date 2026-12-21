@@ -79,34 +79,17 @@
   }
   function randomName() { return NAMES[Math.floor(Math.random() * NAMES.length)]; }
 
-  // ---------- Player profile / settings (saved in localStorage) ----------
-  // Name and character live in guli.name and guli.character (validated on load).
+  // ---------- Player profile / settings ----------
   const motionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : { matches: false };
-  const Settings = { reducedMotion: !!motionQuery.matches, name: '', character: DEFAULT_CHAR, muted: false, sens: 1, matchMinutes: MATCH_MINUTES_DEFAULT, difficulty: 'normal' };
-  try {
-    const prof = JSON.parse(localStorage.getItem('gulimar_profile') || '{}');
-    Settings.muted = prof.muted; Settings.sens = prof.sens; Settings.matchMinutes = prof.matchMinutes; Settings.difficulty = prof.difficulty;
-    if (typeof prof.reducedMotion === 'boolean') Settings.reducedMotion = prof.reducedMotion;
-  } catch (err) { /* ignore */ }
-  if (!BOT_LEVELS[Settings.difficulty]) Settings.difficulty = 'normal';
-  Settings.sens = Math.max(0.5, Math.min(2, Number(Settings.sens) || 1));
-  Settings.matchMinutes = MATCH_MINUTES.indexOf(Number(Settings.matchMinutes)) !== -1 ? Number(Settings.matchMinutes) : MATCH_MINUTES_DEFAULT;
-  Settings.muted = !!Settings.muted;
+  const preferences = window.GuliPreferences.create({
+    defaultCharacter: DEFAULT_CHAR, characters: CHARACTERS, defaultMinutes: MATCH_MINUTES_DEFAULT,
+    minutes: MATCH_MINUTES, difficulties: BOT_LEVELS, cleanName, randomName,
+    reducedMotion: motionQuery.matches, storage: () => localStorage
+  });
+  const Settings = preferences.settings;
   const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
   function bnDigits(v) { return String(v).replace(/[0-9]/g, (d) => BN_DIGITS[+d]); }
-  try {
-    const savedName = cleanName(localStorage.getItem('guli.name') || '');
-    Settings.name = savedName || randomName();
-    const savedId = localStorage.getItem('guli.character');
-    Settings.character = (savedId && CHARACTERS.some((c) => c.id === savedId)) ? savedId : DEFAULT_CHAR;
-  } catch (err) { Settings.name = randomName(); Settings.character = DEFAULT_CHAR; }
-  function saveProfile() {
-    try {
-      localStorage.setItem('guli.name', Settings.name);
-      localStorage.setItem('guli.character', Settings.character);
-      localStorage.setItem('gulimar_profile', JSON.stringify({ muted: Settings.muted, sens: Settings.sens, reducedMotion: Settings.reducedMotion, matchMinutes: Settings.matchMinutes, difficulty: Settings.difficulty }));
-    } catch (err) { /* ignore */ }
-  }
+  const saveProfile = preferences.save;
   saveProfile();
   document.body.classList.toggle('reduced-motion', Settings.reducedMotion);
 
@@ -136,7 +119,7 @@
     paad: { name: 'পাদ', color: '#7bd93a', fuse: 1.15, radius: 132, dmg: 14 },
   };
 
-  // ---------- Map data (js/maps.js) ----------
+  // ---------- Map data ----------
   const MAPS = Array.isArray(window.GULI_MAPS) && window.GULI_MAPS.length ? window.GULI_MAPS : [];
   let selectedMap = MAPS[0] || null;
   let map = selectedMap;
@@ -5202,40 +5185,11 @@
           <button class="btn alt" id="rnd-char" type="button">এলোমেলো চরিত্র</button>
           <button class="btn" id="sel-start" type="button">${profileOnly ? 'সেভ করো' : 'শুরু করো'}</button>
         </div>
-        <dialog id="character-story-dialog" aria-labelledby="character-story-title">
-          <header class="character-story-header">
-            <h2 id="character-story-title"></h2>
-            <button class="btn sm" id="character-story-close" type="button">বন্ধ করো</button>
-          </header>
-          <p id="character-story-trait"></p>
-          <p id="character-story-bio"></p>
-          <p id="character-story-connection"></p>
-          <p id="character-story-dialogue"></p>
-          <h3>আঞ্চলিক মিলন উৎসব</h3>
-          <div id="character-story-chapters"></div>
-        </dialog>
+        ${window.GuliCharacterStory.markup}
       </div>`;
     overlay.classList.remove('hidden');
 
-    const storyDialog = document.getElementById('character-story-dialog');
-    document.getElementById('character-story-open').addEventListener('click', () => {
-      const def = charById(selId);
-      document.getElementById('character-story-title').textContent = def.nameBn;
-      document.getElementById('character-story-trait').textContent = 'স্বভাব: ' + def.identity.trait;
-      document.getElementById('character-story-bio').textContent = def.identity.biography;
-      document.getElementById('character-story-connection').textContent = def.identity.connection;
-      document.getElementById('character-story-dialogue').textContent = '“' + def.identity.dialogue + '”';
-      const chapters = document.getElementById('character-story-chapters');
-      chapters.replaceChildren();
-      for (const [title, body] of (window.GULI_STORY || [])) {
-        const heading = document.createElement('h4'), paragraph = document.createElement('p');
-        heading.textContent = title; paragraph.textContent = body;
-        chapters.append(heading, paragraph);
-      }
-      storyDialog.showModal();
-      storyDialog.scrollTop = 0;
-    });
-    document.getElementById('character-story-close').addEventListener('click', () => storyDialog.close());
+    window.GuliCharacterStory.bind(document, () => charById(selId), window.GULI_STORY);
 
     const grid = document.getElementById('cgrid');
     for (const def of CHARACTERS) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../js/characters.js';
-import '../js/character-art.js';
+import '../client/characters/catalog.js';
+import '../client/characters/art.js';
 import {CHARACTER_IDS} from '../shared/characters.js';
 
 const catalog = globalThis.GULI_CHARACTERS;
