@@ -60,6 +60,7 @@ globalThis.createGuliOnlineScene=function(ctx) {
         const jet=keys.KeyW||keys.Space||keys.ArrowUp||(isTouch && touch.jet);
         if(move) p.left=move<0;
         step(p,move,jet,dt);effects(dt);
+        v.applyCarrierPenalty(p,dt);
         v.setSelfPos(p);
         const held=mouse?.down || keys.KeyJ || (isTouch && touch.fire);
         if(held) v.triggerFire(p);
@@ -74,8 +75,14 @@ globalThis.createGuliOnlineScene=function(ctx) {
     if(o.sendTime>=interval) {o.sendTime%=interval;v.sendLocal(p);}
     camera(dt);
   }
-  function avatar(p,alpha,hp,protect) {
+  function avatar(p,alpha,hp,protect,carrying) {
     const c=character(p.charId||p.characterId).colors;
+    if(carrying) {
+      // Glowing marker so the flag carrier is visible to everybody.
+      const g=canvas.createRadialGradient(p.x,p.y-4,4,p.x,p.y-4,52);
+      g.addColorStop(0,'rgba(255,201,60,0.75)');g.addColorStop(1,'rgba(255,201,60,0)');
+      canvas.fillStyle=g;canvas.beginPath();canvas.arc(p.x,p.y-4,52,0,Math.PI*2);canvas.fill();
+    }
     canvas.save();canvas.globalAlpha=alpha;canvas.translate(p.x,p.y);
     const left=p.left??!!(p.f&1),jet=p.jetting??!!(p.f&4);
     if(p.team) {
@@ -167,15 +174,38 @@ globalThis.createGuliOnlineScene=function(ctx) {
       }
     }
   }
+  // The Bangladesh flag: green field, red circle, on a pole. Base point is the bottom of the pole.
+  function drawFlag(x,y,t,scale=1) {
+    canvas.save();canvas.translate(x,y);canvas.scale(scale,scale);
+    canvas.strokeStyle='#0b2a24';canvas.lineWidth=4;canvas.lineCap='round';
+    canvas.beginPath();canvas.moveTo(0,0);canvas.lineTo(0,-58);canvas.stroke();
+    const wave=Math.sin(t*4)*3;
+    canvas.fillStyle='#006a4e';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+    canvas.beginPath();canvas.roundRect(2,-58+wave,46,30,4);canvas.fill();canvas.stroke();
+    canvas.fillStyle='#f42a41';canvas.beginPath();canvas.arc(21,-43+wave,9,0,Math.PI*2);canvas.fill();
+    canvas.restore();
+  }
   function draw() {
-    const s=getState(),v=s.online.view,now=v.now(),self=v.self;
+    const s=getState(),v=s.online.view,now=v.now(),self=v.self,t=s.elapsed;
     drawPickups(s);
+    const f=v.flag;
+    if(v.matchInfo && f.st!==1) {
+      if(f.st===2) {
+        canvas.strokeStyle='rgba(255,201,60,0.9)';canvas.lineWidth=3;
+        canvas.beginPath();canvas.arc(f.x,f.y,30+Math.sin(t*6)*4,0,Math.PI*2);canvas.stroke();
+      }
+      drawFlag(f.x+8,f.y+22,t);
+    }
     drawBullets(s);
     for(const r of v.avatars()) {
       if(r.dead) continue;
-      avatar(r,r.alpha,r.hp,false);
+      avatar(r,r.alpha,r.hp,false,r.carrying);
+      if(r.carrying) drawFlag(r.x+14,r.y-6,t,0.9);
     }
-    if(!self.dead) avatar(s.player,1,self.hp,now<self.protectUntil);
+    if(!self.dead) {
+      avatar(s.player,1,self.hp,now<self.protectUntil,self.carrying);
+      if(self.carrying) drawFlag(s.player.x+14,s.player.y-6,t,0.9);
+    }
     drawEffects(s);
   }
   function hud() {
@@ -210,6 +240,46 @@ globalThis.createGuliOnlineScene=function(ctx) {
     drawLabel('বোমা ×'+(bn?bn(self.nades):String(self.nades)),bx+bw+12,by+24,font(13),'#ffc93c','#0b2a24',3,'left');
     // Ping.
     drawLabel((v.net.rtt||0)+' ms',w-16,26,font(14),'#fff4dc','#0b2a24',3,'right');
+    // Timer, score, top three and flag status (Phase 4).
+    const info=v.matchInfo;
+    if(info) {
+      const remain=Math.max(0,(info.endsAt-now)/1000);
+      const mm=String(Math.floor(remain/60)).padStart(2,'0'),ss=String(Math.floor(remain%60)).padStart(2,'0');
+      drawLabel(info.sudden?'সাডেন ডেথ!':mm+':'+ss,w/2,30,font(info.sudden?20:24),info.sudden?'#ffc93c':'#fff4dc','#0b2a24',5,'center');
+      const f=v.flag;
+      const status=f.st===1?'পতাকা বাহক: '+(v.names.get(f.by)||''):f.st===2?'পতাকা পড়ে আছে · '+Math.max(0,Math.ceil((f.at-now)/1000))+' সে.':'পতাকা ঘরে আছে';
+      drawLabel(status,w/2,62,font(17),f.st===1?'#ffc93c':'#fff4dc','#0b2a24',4,'center');
+      const rows=info.sc||[];
+      const mine=rows.find(r=>r[0]===v.meSlot);
+      const target=s.online.info.settings.scoreLimit;
+      drawLabel('আমার পয়েন্ট: '+(mine?mine[1]:0)+' / '+target,w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
+      const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]).slice(0,3);
+      let rankY=72;
+      for(let i=0;i<top.length;i++) {
+        const r=top[i];
+        drawLabel((i+1)+'. '+(v.names.get(r[0])||'')+'  '+r[1],w-16,rankY,font(14),r[0]===v.meSlot?'#ffc93c':'#fff4dc','#0b2a24',4,'right');
+        rankY+=20;
+      }
+      // Arrow towards the flag (hidden while you carry it).
+      if(!(f.st===1 && f.by===v.meSlot) && (f.st!==1 || v.avatars().some(a=>a.slot===f.by))) {
+        let fx=f.x,fy=f.y;
+        if(f.st===1) {const a=v.avatars().find(r=>r.slot===f.by);fx=a.x;fy=a.y-30;}
+        const z=s.zoom||1;
+        const sx=(fx-s.camera.x)*z,sy=(fy-s.camera.y)*z;
+        const inView=sx>50 && sx<w-50 && sy>50 && sy<h-50;
+        let ax,ay,ang;
+        if(inView) {ax=sx;ay=sy-74+Math.sin((s.elapsed||0)*5)*4;ang=Math.PI/2;}
+        else {
+          const dx=sx-w/2,dy=sy-h/2;
+          const k=Math.min((w/2-50)/Math.max(1,Math.abs(dx)),(h/2-50)/Math.max(1,Math.abs(dy)));
+          ax=w/2+dx*k;ay=h/2+dy*k;ang=Math.atan2(dy,dx);
+        }
+        canvas.save();canvas.translate(ax,ay);canvas.rotate(ang);
+        canvas.fillStyle='#ffc93c';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+        canvas.beginPath();canvas.moveTo(14,0);canvas.lineTo(-8,-10);canvas.lineTo(-8,10);canvas.closePath();canvas.fill();canvas.stroke();
+        canvas.restore();
+      }
+    }
     // Hit marker.
     if(self.hitmark) {
       const k=self.hitmark, a=clamp(k.t/0.2,0,1);

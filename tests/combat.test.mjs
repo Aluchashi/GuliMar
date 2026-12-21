@@ -23,6 +23,7 @@ function boot() {
   const {r,p1,p2,sent}=room();
   motion.start(r);running.push({motion,r});
   const session=motion.active.get(r.code);
+  session.stop?.();
   session.startAt=0;session.endsAt=Date.now()+600000;
   const e1=session.entries.get('a'),e2=session.entries.get('b');
   // Open air above the map: no solids between the two test players.

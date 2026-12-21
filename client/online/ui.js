@@ -27,7 +27,7 @@ const select=(values,value)=>{
   s.value=String(value);return s;
 };
 let root,net,screen='online',tab=0,youId='',room=null,rooms=[],message='',refreshTimer,clockTimer,modal,identity,openSerial=0,status='idle',settingsEditing=false;
-let debugPanel,debugTimer,sceneView,pauseActions,matchNotice;
+let debugPanel,debugTimer,sceneView,pauseActions,matchNotice,result=null,lastPlayers=[];
 const clearTimers=()=>{clearInterval(refreshTimer);clearInterval(clockTimer);clearInterval(debugTimer);debugPanel=null;};
 function closeModal() {
   const editing=settingsEditing;
@@ -45,6 +45,7 @@ function stopScene() {
 }
 function beginScene(info) {
   stopScene();
+  result=null;lastPlayers=info.players;
   sceneView=new MotionView(info,youId,net);
   if(!window.guliDebug?.startOnlineScene(info,youId,sceneView)) {
     sceneView.close();sceneView=null;toast('ম্যাপ খোলা যায়নি');send('room_leave');return;
@@ -103,7 +104,7 @@ function shell(title) {
 }
 function render() {
   if(!root) return;
-  const body=shell(screen==='online'?'পতাকা তুলে ধরো':screen==='lobby'?'লবি':'ম্যাচ');
+  const body=shell(screen==='online'?'পতাকা তুলে ধরো':screen==='lobby'?'লবি':screen==='results'?'ফলাফল':'ম্যাচ');
   if(status!=='ready') {
     body.append(el('p',status==='waking'?'সার্ভার জাগছে... ১ মিনিট পর্যন্ত লাগতে পারে':
       status==='reconnecting'?'আবার কানেক্ট হচ্ছে...':status==='closed'?'কানেকশন নেই':'কানেক্ট হচ্ছে...'));
@@ -116,6 +117,7 @@ function render() {
   }
   if(screen==='online') renderOnline(body);
   else if(screen==='lobby') renderLobby(body);
+  else if(screen==='results') renderResults(body);
   else renderMatch(body);
 }
 function renderOnline(body) {
@@ -242,6 +244,35 @@ function renderLobby(body) {
     const box=popup('রুম থেকে বের হবে?');box.append(button('হ্যাঁ',()=>{closeModal();back();}));
   }));
 }
+function renderResults(body) {
+  if(!result) {body.append(el('p','ফলাফল নেই'));return;}
+  const rows=(result.sc||[]).slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]||b[3]-a[3]);
+  const winner=result.winner===null||result.winner===undefined?null:lastPlayers.find(p=>p.slot===result.winner);
+  const head=el('div',undefined,'on-result-head');
+  head.append(el('h3',winner?'বিজয়ী: '+winner.name:'ড্র'),
+    el('p',result.reason==='sudden'?'সাডেন ডেথে জিতল':result.reason==='score'?'স্কোর সীমায় পৌঁছে গেল':'সময় শেষ'+(result.sudden?' · সাডেন ডেথ':''),'on-summary'));
+  body.append(head);
+  const table=el('div',undefined,'on-results');
+  const cols='grid-template-columns:34px 44px minmax(70px,1fr) 52px 44px 52px 64px';
+  const row=(cells,cls)=>{
+    const r=el('div',undefined,'on-result-row'+(cls?' '+cls:''));r.style.cssText=cols;
+    for(const c of cells) r.append(typeof c==='string'?el('span',c):c);
+    return r;
+  };
+  table.append(row(['#','','খেলোয়াড়','পয়েন্ট','কিল','মৃত্যু','পতাকা'],'head'));
+  rows.forEach(([slot,score,kills,deaths,holdMs],i)=>{
+    const p=lastPlayers.find(x=>x.slot===slot)||{name:'',characterId:'durjoy'};
+    const mvp=i===0 && (score>0 || rows.length===1);
+    const name=el('span',(mvp?'★ ':'')+p.name);
+    table.append(row([String(i+1),portrait(p.characterId),name,String(score),String(kills),String(deaths),Math.round((holdMs||0)/1000)+' সে.'],slot===sceneSlot()?'self':''));
+  });
+  body.append(table);
+  const actions=el('div',undefined,'on-row');
+  if(room?.hostId===youId) actions.append(button('আবার খেলি',()=>send('rematch')));
+  actions.append(button('লবিতে ফিরি',()=>{result=null;screen='lobby';render();}));
+  body.append(actions);
+}
+function sceneSlot() {return lastPlayers.find(p=>p.id===youId)?.slot;}
 function renderMatch(body) {
   const countdown=room?.state==='countdown';
   if(countdown) {
@@ -263,10 +294,13 @@ function bind(url) {
   net=new NetClient(url,identity);
   net.addEventListener('status',e=>{status=e.detail;render();});
   net.addEventListener('welcome',()=>{screen='online';room=null;render();});
-  net.addEventListener('joined',e=>{youId=e.detail.youId;screen='lobby';message='';render();});
+  net.addEventListener('joined',e=>{youId=e.detail.youId;screen='lobby';result=null;message='';render();});
   net.addEventListener('room_list',e=>{rooms=e.detail.rooms;if(screen==='online' && tab===0 && status==='ready') renderList();});
   net.addEventListener('lobby_state',e=>{
-    room=e.detail;if(room.state==='lobby') stopScene();
+    room=e.detail;
+    // Keep the result table visible while the room waits in the lobby after a match.
+    if(screen==='results' && room.state==='lobby') return;
+    if(room.state==='lobby') stopScene();
     clockOffset=room.serverTime-Date.now();screen=room.state==='lobby'?'lobby':'match';
     if(!settingsEditing) render();
   });
@@ -274,16 +308,22 @@ function bind(url) {
   net.addEventListener('snap',e=>sceneView?.receive(e.detail));
   net.addEventListener('place',e=>{if(sceneView) window.guliDebug?.placeOnlinePlayer(e.detail);});
   net.addEventListener('player_left',e=>sceneView?.left(e.detail.slot));
-  for(const type of ['bullet_spawn','hit','damage','explosion','death','respawn','pickup_taken','pickup_spawn','loadout','nade_shot','melee']) net.addEventListener(type,e=>sceneView?.onEvent(type,e.detail));
+  for(const type of ['bullet_spawn','hit','damage','explosion','death','respawn','pickup_taken','pickup_spawn','loadout','nade_shot','melee','match_info','flag_event']) net.addEventListener(type,e=>sceneView?.onEvent(type,e.detail));
+  net.addEventListener('match_end',e=>{
+    result=e.detail;stopScene();screen='results';closeModal();message='';
+    if(matchNotice) {matchNotice.remove();matchNotice=null;}
+    render();
+  });
   net.addEventListener('match_state',e=>{
     const m=e.detail;endsAt=m.endsAt||0;
     if(m.state==='waiting') {waitingNotice();return;}
-    if(m.state==='ended') {stopScene();message='সময় শেষ';return;}
+    if(m.state==='ended') {if(!result && screen!=='results') {stopScene();message='সময় শেষ';} return;}
+    if(screen==='results' && (m.state==='lobby' || m.state==='running')) return;
     screen=m.state==='lobby'?'lobby':'match';if(!settingsEditing) render();
   });
   net.addEventListener('error',e=>{
     const m=e.detail;
-    if(m.code==='kicked' || (m.code==='room_not_found' && room)) {room=null;screen='online';closeModal();render();}
+    if(m.code==='kicked' || (m.code==='room_not_found' && room)) {room=null;result=null;screen='online';closeModal();render();}
     toast(errors[m.reason]||errors[m.code]||m.code);
   });
   net.addEventListener('disconnected',()=>{stopScene();room=null;screen='online';closeModal();});

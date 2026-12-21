@@ -37,7 +37,11 @@ test('protocol validates every message family and rejects malformed input',()=>{
     {t:'pickup_spawn',i:0,ty:'weapon',w:'katta'},{t:'pickup_taken',i:0,by:0,ty:'weapon',w:'katta'},
     {t:'pickup_taken',i:1,by:0,ty:'health',hp:100},
     {t:'loadout',idx:1,s:[{k:'gulel',mag:24,res:-1},{k:'katta',mag:12,res:72}],nades:2,reloadMs:0},
-    {t:'nade_shot',i:2,o:0,ty:'bomaa',x:1,y:2,vx:600,vy:-30,fuse:1.6,st:1}
+    {t:'nade_shot',i:2,o:0,ty:'bomaa',x:1,y:2,vx:600,vy:-30,fuse:1.6,st:1},
+    {t:'rematch'},{t:'match_state',state:'running',sudden:true},
+    {t:'match_info',s:1,endsAt:2,sudden:false,flag:{st:1,x:1,y:2,by:0,at:0},sc:[[0,12,2,1,4000]]},
+    {t:'flag_event',ev:'taken',by:0,x:1,y:2,at:0},{t:'flag_event',ev:'dropped',by:0,x:1,y:2,at:5},{t:'flag_event',ev:'returned',by:null,x:1,y:2,at:0},
+    {t:'match_end',winner:0,team:null,sudden:false,reason:'score',sc:[[0,300,2,1,4000]]}
   ];
   for(const m of samples) {assert.deepEqual(decode(encode(m)),{ok:true,value:m});assert.equal(validate({...m,extra:1}).ok,false);}
   for(const bad of ['{','null','{"t":"unknown"}','x'.repeat(16385),'{"t":"ready","ready":1}'])

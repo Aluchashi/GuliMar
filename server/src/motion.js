@@ -3,7 +3,7 @@
 // weapon fire validation, bullets, grenades, gas, damage, death, respawn,
 // pickups and the snapshots sent to clients.
 import {readFileSync} from 'node:fs';
-import {LIMITS, MOTION, COMBAT} from '../../shared/config.js';
+import {LIMITS, MOTION, COMBAT, FLAG} from '../../shared/config.js';
 import {MAP_CATALOG} from '../../shared/constants.js';
 import {encode} from '../../shared/protocol.js';
 import {WEAPONS, GRENADES, PICKUP_WEAPONS, START_WEAPON, START_NADES} from '../../shared/weapons.js';
@@ -48,7 +48,8 @@ export function pickRespawn(pool,entries,self,flag=null) {
     let min=Infinity;
     for(const e of entries.values()) if(e!==self && !e.dead) min=Math.min(min,Math.hypot(e.x-sp.x,e.y-sp.y));
     let s=Math.min(min,900);
-    if(flag) s=Math.min(s,Math.hypot(sp.x-flag.x,sp.y-flag.y));
+    // Stay away from the flag as well when it sits at a fixed spot.
+    if(flag) s=Math.min(s,Math.hypot(sp.x-flag.x,sp.y-flag.y)*0.8);
     s+=Math.random()*20;
     if(s>score) {score=s;best=sp;}
   }
@@ -89,13 +90,17 @@ export class MotionSessions {
       const loadout=defaultLoadout();
       entries.set(p.id,{slot,player:p,x:spawn.x,y:spawn.y,vx:0,vy:0,f:0,q:null,fuel:100,
         hp:100,dead:false,protectUntil:0,respawnAt:0,respawn:null,kills:0,deaths:0,history:[],
+        score:0,holdMs:0,
         ...loadout});
     });
     const startAt=nowMs()+3000,endsAt=startAt+room.settings.timeLimitSec*1000;
     const session={map,room,entries,startAt,endsAt,n:0,nextId:1,tickMs:0,tickMax:0,ticks:0,rx:0,tx:0,bytes:0,skipped:0,tickSamples:[],
       bullets:[],nades:[],gas:[],pickups:map.pickups.map((p,i)=>({i,type:p.type,x:p.x,y:p.y,respawnSec:p.respawnSec??15,
         active:true,at:0,weapon:p.type==='weapon'?PICKUP_WEAPONS[Math.floor(Math.random()*PICKUP_WEAPONS.length)]:null})),
-      lastLog:0};
+      lastLog:0,
+      // The Bangladesh flag: st 0 = home, 1 = carried, 2 = dropped.
+      flag:{st:0,x:map.flagSpawn.x,y:map.flagSpawn.y,by:null,at:0,blockedUntil:0},
+      sudden:false,ended:false,infoAt:0};
     this.active.set(room.code,session);
     const players=room.players.map(p=>{
       const {slot,x,y}=entries.get(p.id);
@@ -145,22 +150,39 @@ export class MotionSessions {
       s:e.slots.map(s=>({k:s.key||START_WEAPON,mag:s.mag,res:s.reserve===Infinity?-1:s.reserve})),
       nades:e.nades,reloadMs});
   }
-  // One 30 Hz simulation step: timers, respawns, bullets, grenades, gas, pickups and snapshots.
+  // One 30 Hz simulation step: timers, respawns, flag, bullets, grenades, gas, pickups and snapshots.
   tick(room,session,n) {
     const now=nowMs();
-    if(now>=session.endsAt) {this.onEnd(room);return;}
+    if(session.ended) return;
     if(now<session.startAt) return;
     const dt=COMBAT.bulletStepMs/1000,map=session.map,solids=map.solids;
+    // Time limit: a tie at the top starts sudden death instead of ending the match.
+    if(!session.sudden && now>=session.endsAt) {
+      const top=this.topScores(session);
+      if(top.length>1) {
+        session.sudden=true;
+        this.broadcast(session,{t:'match_state',state:'running',sudden:true});
+      } else {
+        this.finishMatch(session,top[0]??null,'time');return;
+      }
+    }
     for(const e of session.entries.values()) {
       if(e.dead && now>=e.respawnAt) this.respawnEntry(session,e,now);
       if(e.reloadUntil && now>=e.reloadUntil) this.finishReloadEntry(session,e);
     }
+    this.stepFlag(session,now);
+    if(session.ended) return;
     this.stepBullets(session,now,dt);
+    if(session.ended) return;
     this.stepNades(session,now,dt);
     this.stepGas(session,now);
+    if(session.ended) return;
     this.stepPickups(session,now);
+    if(now-session.infoAt>=FLAG.infoMs) {session.infoAt=now;this.broadcast(session,this.infoMessage(session,now));}
     if(n%2!==0) return;
-    const rows=[...session.entries.values()].map(e=>[e.slot,round(e.x),round(e.y),Math.round(e.vx),Math.round(e.vy),e.f,e.hp]);
+    const f=session.flag;
+    const rows=[...session.entries.values()].map(e=>[e.slot,round(e.x),round(e.y),Math.round(e.vx),Math.round(e.vy),
+      (e.f&15)|(e.dead?16:0)|(now<e.protectUntil?32:0)|(f.st===1&&f.by===e.slot?64:0),e.hp]);
     const s=now,number=session.n++;
     const common=rows.length<=6?encode({t:'snap',n:number,s,p:rows}):null;
     for(const p of room.players) {
@@ -183,12 +205,93 @@ export class MotionSessions {
     victim.dead=true;victim.deaths++;victim.hp=0;victim.vx=0;victim.vy=0;
     victim.respawnAt=now+COMBAT.respawnMs;
     const killer=bySlot===null||bySlot===undefined?null:[...session.entries.values()].find(e=>e.slot===bySlot&&e!==victim);
+    // Killing the flag carrier scores more; the flag drops where the carrier fell.
+    const wasCarrier=session.flag.st===1 && session.flag.by===victim.slot;
     if(killer) killer.kills++;
     const {mode}=session.room.settings;
     const pool=session.map.spawns[mode==='team'?(victim.player.team||'blue'):'ffa'];
-    const sp=pickRespawn(pool,session.entries,victim);
+    const fp=session.flag.st!==1?session.flag:null;
+    const sp=pickRespawn(pool,session.entries,victim,fp);
     victim.respawn={x:sp.x,y:sp.y};
     this.broadcast(session,{t:'death',v:victim.slot,by:killer?killer.slot:null,k:kind||'',x:round(victim.x),y:round(victim.y),at:victim.respawnAt});
+    if(wasCarrier) this.dropFlag(session,now);
+    if(killer && !session.ended) this.award(session,killer,wasCarrier?FLAG.carrierKillPoints:FLAG.killPoints,now);
+  }
+  // ---------- Flag and scoring ----------
+  entryBySlot(session,slot) {
+    for(const e of session.entries.values()) if(e.slot===slot) return e;
+    return null;
+  }
+  stepFlag(session,now) {
+    const f=session.flag,map=session.map;
+    if(f.st===1) {
+      const c=this.entryBySlot(session,f.by);
+      if(!c || c.dead) {this.dropFlag(session,now);return;}
+      f.x=c.x;f.y=c.y;
+      // The carrier earns one point per second held.
+      c.holdMs+=COMBAT.bulletStepMs;
+      while(c.holdMs>=FLAG.holdPointMs && !session.ended) {
+        c.holdMs-=FLAG.holdPointMs;
+        this.award(session,c,1,now);
+      }
+      return;
+    }
+    // Dropped flag returns home after the countdown.
+    if(f.st===2 && now>=f.at) {
+      f.st=0;f.x=map.flagSpawn.x;f.y=map.flagSpawn.y;f.by=null;f.at=0;f.blockedUntil=0;
+      this.broadcast(session,{t:'flag_event',ev:'returned',by:null,x:round(f.x),y:round(f.y),at:0});
+      return;
+    }
+    // A living, non-protected player who touches the flag picks it up.
+    for(const e of session.entries.values()) {
+      if(e.dead || now<e.protectUntil) continue;
+      if(f.st===2 && f.by===e.slot && now<f.blockedUntil) continue;
+      if(Math.abs(e.x-f.x)>FLAG.pickupX || Math.abs(e.y-f.y)>FLAG.pickupY) continue;
+      f.st=1;f.by=e.slot;f.at=0;f.blockedUntil=0;e.holdMs=0;
+      this.broadcast(session,{t:'flag_event',ev:'taken',by:e.slot,x:round(f.x),y:round(f.y),at:0});
+      break;
+    }
+  }
+  dropFlag(session,now) {
+    const f=session.flag;
+    if(f.st!==1) return;
+    const c=this.entryBySlot(session,f.by);
+    if(c) {f.x=c.x;f.y=c.y;}
+    f.st=2;f.at=now+FLAG.dropReturnMs;f.blockedUntil=now+FLAG.dropPickupBlockMs;
+    this.broadcast(session,{t:'flag_event',ev:'dropped',by:f.by,x:round(f.x),y:round(f.y),at:f.at});
+  }
+  scoreRows(session) {
+    return [...session.entries.values()].map(e=>[e.slot,e.score,e.kills,e.deaths,Math.round(e.holdMs)]);
+  }
+  topScores(session) {
+    let max=-1,list=[];
+    for(const e of session.entries.values()) {
+      if(e.score>max) {max=e.score;list=[e.slot];}
+      else if(e.score===max) list.push(e.slot);
+    }
+    return list;
+  }
+  infoMessage(session,now) {
+    const f=session.flag;
+    return {t:'match_info',s:now,endsAt:session.endsAt,sudden:session.sudden,
+      flag:{st:f.st,x:round(f.x),y:round(f.y),by:f.st===1?f.by:null,at:f.st===2?f.at:0},
+      sc:this.scoreRows(session)};
+  }
+  award(session,e,points,now) {
+    if(session.ended) return;
+    e.score+=points;
+    if(session.sudden) {this.finishMatch(session,e.slot,'sudden');return;}
+    if(e.score>=session.room.settings.scoreLimit) this.finishMatch(session,e.slot,'score');
+  }
+  finishMatch(session,winnerSlot,reason) {
+    if(session.ended) return;
+    session.ended=true;
+    const winner=winnerSlot??null;
+    const team=winner===null?null:(this.entryBySlot(session,winner)?.player.team??null);
+    const sc=this.scoreRows(session);
+    this.broadcast(session,{t:'match_end',winner,team,sudden:session.sudden,reason,sc});
+    this.broadcast(session,{t:'match_state',state:'ended',sudden:session.sudden});
+    this.onEnd(session.room);
   }
   respawnEntry(session,e,now) {
     e.dead=false;e.hp=100;e.x=e.respawn.x;e.y=e.respawn.y;e.vx=0;e.vy=0;e.f=0;e.fuel=100;
@@ -468,7 +571,10 @@ export class MotionSessions {
   leave(room,player) {
     const session=this.active.get(room.code),e=session?.entries.get(player.id);
     if(!e) return;
+    const now=nowMs();
     session.entries.delete(player.id);
+    // A carrier who disconnects drops the flag where they were.
+    if(session.flag.st===1 && session.flag.by===e.slot) {session.flag.x=e.x;session.flag.y=e.y;this.dropFlag(session,now);}
     // Drop this player's bullets and grenades so they cannot hurt anyone after leaving.
     session.bullets=session.bullets.filter(b=>b.o!==e.slot);
     session.nades=session.nades.filter(g=>g.o!==e.slot);
@@ -477,7 +583,10 @@ export class MotionSessions {
     if(room.players.length<2 && room.players.length) {
       for(const p of room.players) this.send(p,{t:'match_state',state:'waiting'});
       clearTimeout(session.waitTimer);
-      session.waitTimer=setTimeout(()=>this.onEnd(room),20000);
+      session.waitTimer=setTimeout(()=>{
+        const top=this.topScores(session);
+        this.finishMatch(session,top.length===1?top[0]:null,'waiting');
+      },20000);
     }
   }
   stop(room) {

@@ -112,6 +112,18 @@ export class RoomManager {
     }
     this.touch(r);return null;
   }
+  // Host asks for another match from the results screen: everyone is marked ready.
+  rematch(p,send) {
+    const r=this.rooms.get(p.room);if(!r) return 'not_in_room';
+    if(r.hostId!==p.id) return 'not_host';
+    if(r.state!=='lobby') return 'bad_state';
+    const reason=this.startReason(r);
+    if(reason) {send(p,{t:'error',code:'cannot_start',reason});return null;}
+    r.players.forEach(x=>x.ready=true);
+    r.state='countdown';r.endsAt=Date.now()+COUNTDOWN_SECONDS*1000;
+    r.timer=setTimeout(()=>{if(r.state==='countdown'){r.state='running';this.hooks.start?.(r);this.touch(r);}},COUNTDOWN_SECONDS*1000);
+    this.touch(r);return null;
+  }
   list() {
     return [...this.rooms.values()].filter(r=>r.settings.isPublic && r.state==='lobby' && r.players.length<r.settings.maxPlayers)
       .sort((a,b)=>b.players.length-a.players.length).slice(0,20)

@@ -23,10 +23,7 @@ export function createServer(config=readConfig()) {
     send(p,{t:'error',code,...(fatal?{fatal:true}:{})});
     if(fatal) p.ws.close(1008);
   };
-  const motion=new MotionSessions(send,{log,onEnd:r=>{
-    for(const p of r.players) send(p,{t:'match_state',state:'ended'});
-    rooms.finish(r);
-  }});
+  const motion=new MotionSessions(send,{log,onEnd:r=>rooms.finish(r)});
   const rooms=new RoomManager(config,(r,removed)=>{
     if(!r && removed) {error(removed,'room_not_found');return;}
     if(!r || pending.has(r.code)) return;
@@ -124,6 +121,8 @@ export function createServer(config=readConfig()) {
           if(!err) {p.lastMatchState=undefined;send(p,{t:'joined',code:p.room,youId:p.id});}
         } else if(m.t==='room_leave') {
           if(!p.room) err='not_in_room';else {rooms.remove(p);p.lastMatchState=undefined;}
+        } else if(m.t==='rematch') {
+          err=rooms.rematch(p,send);
         } else if(['ready','team_swap','settings_update','kick','start','return_lobby'].includes(m.t)) {
           err=rooms.action(p,m,send);
         } else err='bad_state';

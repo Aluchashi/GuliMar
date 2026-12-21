@@ -5,7 +5,7 @@ import {LIMITS} from './config.js';
 export {PROTOCOL_VERSION};
 export const TYPES = Object.freeze(Object.fromEntries(
   ('hello welcome ping pong room_create room_join quick_match room_list joined room_leave lobby_state ready team_swap settings_update kick start return_lobby match_state error state snap match_start player_left respawn_request place '
-  +'fire reload switch nade melee bullet_spawn hit damage explosion death respawn pickup_spawn pickup_taken loadout nade_shot').split(' ').map(x=>[x,x])));
+  +'fire reload switch nade melee bullet_spawn hit damage explosion death respawn pickup_spawn pickup_taken loadout nade_shot rematch match_info flag_event match_end').split(' ').map(x=>[x,x])));
 export const ERRORS = 'bad_message version_mismatch rate_limited name_invalid room_not_found room_full room_running already_in_room not_in_room not_host bad_state cannot_start kicked server_busy too_many_rooms server_restart'.split(' ');
 const str = n => v => typeof v==='string' && v.length>0 && v.length<=n;
 const int = (a,b) => v => Number.isSafeInteger(v) && v>=a && v<=b;
@@ -26,8 +26,11 @@ const player = obj({id,name:str(100),characterId:one(CHARACTER_IDS),team,ready:b
 const room = obj({code,mapId:sf.mapId,mode:sf.mode,players:int(0,16),maxPlayers:int(2,16),hostName:str(100)});
 const map = obj({id:sf.mapId,name:str(100),maxPlayers:int(2,16)});
 const finite=(a,b)=>v=>Number.isFinite(v) && v>=a && v<=b;
-const coord=finite(-10000,100000),velocity=finite(-10000,10000),slot=int(0,15),seq=int(0,65535),flags=int(0,31);
+const coord=finite(-10000,100000),velocity=finite(-10000,10000),slot=int(0,15),seq=int(0,65535),flags=int(0,255);
+const scoreRow=v=>Array.isArray(v) && v.length===5 && [slot,int(0,1000000),int(0,1000000),int(0,1000000),int(0,100000000)].every((f,i)=>f(v[i]));
+
 const killer=v=>v===null || slot(v);
+const flagInfo=obj({st:int(0,2),x:coord,y:coord,by:killer,at:time});
 const angle=finite(-10,10), weaponKey=one(Object.keys(globalWeapons())), pickupType=one(['health','fuel','weapon']);
 // js/weapons.js populates window.GULI_WEAPONS when imported.
 function globalWeapons() {
@@ -46,7 +49,7 @@ const schemas = {
   room_create:{settings},room_join:{code},quick_match:{},room_list:{rooms:opt(arr(room,20))},
   joined:{code,youId:id},room_leave:{},lobby_state:{code,state:one(['lobby','countdown','running']),hostId:id,settings,players:arr(player,16),serverTime:time},
   ready:{ready:bool},team_swap:{team:one(['blue','red'])},settings_update:{settings:partial},
-  kick:{playerId:id},start:{},return_lobby:{},match_state:{state:one(['lobby','countdown','running','waiting','ended']),endsAt:opt(time)},
+  kick:{playerId:id},start:{},return_lobby:{},match_state:{state:one(['lobby','countdown','running','waiting','ended']),endsAt:opt(time),sudden:opt(bool)},
   state:{q:seq,x:coord,y:coord,vx:velocity,vy:velocity,f:flags,fuel:finite(0,100)},
   snap:{n:int(0,Number.MAX_SAFE_INTEGER),s:time,p:arr(motionRow,16)},
   match_start:{mapId:sf.mapId,serverTime:time,startAt:time,endsAt:time,settings,players:arr(spawn,16),pickups:arr(pickupPoint,64)},
@@ -65,6 +68,11 @@ const schemas = {
   pickup_taken:{i:int(0,127),by:slot,ty:pickupType,w:opt(weaponKey),hp:opt(hp)},
   loadout:{idx:int(0,1),s:arr(loadSlot,2),nades:int(0,9),reloadMs:int(0,10000)},
   nade_shot:{i:int(0,2147483647),o:slot,ty:one(['bomaa','paad']),x:coord,y:coord,vx:velocity,vy:velocity,fuse:finite(0,5),st:time},
+  // Flag, score and results (Phase 4).
+  rematch:{},
+  match_info:{s:time,endsAt:time,sudden:bool,flag:flagInfo,sc:arr(scoreRow,16)},
+  flag_event:{ev:one(['taken','dropped','returned']),by:killer,x:coord,y:coord,at:time},
+  match_end:{winner:killer,team:one(['blue','red',null]),sudden:bool,reason:one(['score','time','sudden','waiting']),sc:arr(scoreRow,16)},
   error:{code:one(ERRORS),fatal:opt(bool),reason:opt(one(['not_enough_players','team_empty','not_all_ready']))}
 };
 export function validate(msg) {

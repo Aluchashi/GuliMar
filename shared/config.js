@@ -24,4 +24,12 @@ export const COMBAT = Object.freeze({
   pickupRespawn: { weapon:13.5, health:20, fuel:16 },
   bulletStepMs:1000/30
 });
+// Flag and scoring rules for "পতাকা তুলে ধরো" (Phase 4).
+export const FLAG = Object.freeze({
+  holdPointMs:1000, killPoints:1, carrierKillPoints:5,
+  carrierSpeedMul:0.9, carrierFuelBurnMul:1.3,
+  pickupX:42, pickupY:52,
+  dropReturnMs:12000, dropPickupBlockMs:1500,
+  infoMs:250
+});
 export { PROTOCOL_VERSION } from './constants.js';

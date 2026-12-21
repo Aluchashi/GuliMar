@@ -1,5 +1,5 @@
 import {SampleBuffer,DelayController} from './interpolation.js';
-import {MOTION,COMBAT} from '../../shared/config.js';
+import {MOTION,COMBAT,FLAG} from '../../shared/config.js';
 import {WEAPONS,GRENADES,PICKUP_WEAPONS,START_WEAPON,START_NADES} from '../../shared/weapons.js';
 
 // Client-side data for an online match: remote movement buffers, own combat state
@@ -14,7 +14,9 @@ export class MotionView {
     const def=WEAPONS[START_WEAPON];
     this.self={hp:100,dead:false,protectUntil:0,respawnAt:0,idx:0,
       slots:[{key:START_WEAPON,mag:def.mag,reserve:-1},{key:null,mag:0,reserve:0}],
-      nades:START_NADES,reloadUntil:0,nextFireAt:0,meleeReadyAt:0,nadeReadyAt:0,nadeType:'bomaa',hitmark:null};
+      nades:START_NADES,reloadUntil:0,nextFireAt:0,meleeReadyAt:0,nadeReadyAt:0,nadeType:'bomaa',hitmark:null,carrying:false};
+    // Flag and score state from the server (match_info / flag_event).
+    this.matchInfo=null;this.flag={st:0,x:0,y:0,by:null,at:0};this.ended=false;
     this.pickups=(info.pickups||[]).map((p,i)=>({i,type:p.ty,x:p.x,y:p.y,active:true,weapon:null}));
     this.bullets=[];this.nades=[];this.gas=[];this.effects=[];this.feed=[];
     this.lastInput=0;
@@ -38,7 +40,7 @@ export class MotionView {
     for(const [slot,x,y,vx,vy,f,hp] of snap.p) {
       if(slot===this.meSlot) continue;
       const r=this.remotes.get(slot);if(!r || r.leftAt!==null) continue;
-      r.hp=hp;r.dead=!!(f&16);
+      r.hp=hp;r.dead=!!(f&16);r.carrying=!!(f&64);
       r.buffer.push({time:snap.s,x,y,vx,vy,f});r.last=snap.s;
     }
   }
@@ -80,7 +82,7 @@ export class MotionView {
       this.feed.unshift({killer,victim,kind:m.k||'',t:0,ownKill:m.by===this.meSlot,own:m.v===this.meSlot,dedupe});
       this.feed=this.feed.slice(0,5);
       for(const b of this.bullets) if(b.owner===m.v) b.life=Math.min(b.life,0.05);
-      if(m.v===this.meSlot) {this.self.dead=true;this.self.hp=0;this.self.respawnAt=m.at;this.self.hitmark=null;}
+      if(m.v===this.meSlot) {this.self.dead=true;this.self.hp=0;this.self.respawnAt=m.at;this.self.hitmark=null;this.self.carrying=false;}
       if(m.by===this.meSlot) this.sound('kill');
     } else if(type==='respawn') {
       if(m.slot===this.meSlot) {this.self.dead=false;this.self.hp=100;this.self.protectUntil=m.at;this.self.nextFireAt=0;}
@@ -105,6 +107,16 @@ export class MotionView {
       if(m.o===this.meSlot) {const i=this.nades.findIndex(n=>n.local&&n.owner===this.meSlot&&n.ty===m.ty);if(i>=0) this.nades.splice(i,1);}
       this.nades.push({x:m.x,y:m.y,vx:m.vx,vy:m.vy,fuse:m.fuse,ty:m.ty,owner:m.o,local:false,spin:0});
       this.sound('throw',true);
+    } else if(type==='match_info') {
+      this.matchInfo=m;this.flag=m.flag;
+      this.self.carrying=m.flag.st===1 && m.flag.by===this.meSlot;
+    } else if(type==='flag_event') {
+      if(m.ev==='taken') {this.flag={st:1,x:m.x,y:m.y,by:m.by,at:0};this.self.carrying=m.by===this.meSlot;this.sound('pickup');}
+      else if(m.ev==='dropped') {this.flag={st:2,x:m.x,y:m.y,by:m.by,at:m.at};this.self.carrying=false;}
+      else {this.flag={st:0,x:m.x,y:m.y,by:null,at:0};this.self.carrying=false;}
+      if(this.matchInfo) this.matchInfo.flag=this.flag;
+    } else if(type==='match_end') {
+      this.ended=true;
     } else if(type==='melee') {
       if(m.o===this.meSlot) {if(this.selfPos) this.effects.push({type:'swing',x:this.selfPos.x,y:this.selfPos.y-6,a:m.a,t:0,life:0.16});}
       else {const r=this.remotes.get(m.o);const s=r&&r.buffer.sample(now-this.delay.delay);if(s) this.effects.push({type:'swing',x:s.x,y:s.y-6,a:m.a,t:0,life:0.16});}
@@ -114,6 +126,13 @@ export class MotionView {
   sound(name,near) {if(!name || !(this.self||true)) return;window.guliPlaySound?.(name);}
   // ---------- Own actions (predicted locally, validated by the server) ----------
   setSelfPos(p) {this.selfPos={x:p.x,y:p.y,fuel:p.fuel};}
+  // Carrier penalties (10% slower, 30% faster fuel burn). Base values match the offline game.
+  applyCarrierPenalty(p,dt) {
+    if(!this.self.carrying) return;
+    const maxV=250*FLAG.carrierSpeedMul;
+    if(p.vx>maxV) p.vx=maxV; else if(p.vx<-maxV) p.vx=-maxV;
+    if(p.jetting) p.fuel=Math.max(0,p.fuel-34*(FLAG.carrierFuelBurnMul-1)*dt);
+  }
   triggerFire(p) {
     const now=this.now(),s=this.self;
     if(s.dead || now<s.nextFireAt || now<s.reloadUntil || now<this.info.startAt) return;
