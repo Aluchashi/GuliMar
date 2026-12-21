@@ -41,7 +41,11 @@ test('protocol validates every message family and rejects malformed input',()=>{
     {t:'rematch'},{t:'match_state',state:'running',sudden:true},
     {t:'match_info',s:1,endsAt:2,sudden:false,flag:{st:1,x:1,y:2,by:0,at:0},sc:[[0,12,2,1,4000]]},
     {t:'flag_event',ev:'taken',by:0,x:1,y:2,at:0},{t:'flag_event',ev:'dropped',by:0,x:1,y:2,at:5},{t:'flag_event',ev:'returned',by:null,x:1,y:2,at:0},
-    {t:'match_end',winner:0,team:null,sudden:false,reason:'score',sc:[[0,300,2,1,4000]]}
+    {t:'match_end',winner:0,team:null,sudden:false,reason:'score',sc:[[0,300,2,1,4000]]},
+    {t:'match_info',s:1,endsAt:2,sudden:false,flag:{st:0,x:1,y:2,by:null,at:0},sc:[[0,1,0,0,0]],ts:[3,2]},
+    {t:'player_joined',slot:2,id:'abc',name:'নাম',characterId:'durjoy',team:'blue',x:1,y:2},
+    {t:'chat_preset',i:0},{t:'chat_preset',i:4,o:2},
+    {t:'lobby_state',code:'ABCD',state:'lobby',hostId:player.id,settings:DEFAULT_SETTINGS,players:[{...player,offline:true}],serverTime:1}
   ];
   for(const m of samples) {assert.deepEqual(decode(encode(m)),{ok:true,value:m});assert.equal(validate({...m,extra:1}).ok,false);}
   for(const bad of ['{','null','{"t":"unknown"}','x'.repeat(16385),'{"t":"ready","ready":1}'])

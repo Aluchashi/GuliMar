@@ -2,7 +2,7 @@ import {NetClient} from './net.js';
 import {createClockDebug} from './clock-debug.js';
 import {MotionView} from './motion-view.js';
 import {loadRemoteConfig,compareVersions,developmentOverride,APP_VERSION} from '../../config.js';
-import {DEFAULT_SETTINGS,MAP_CATALOG,MODES,TIME_LIMITS,SCORE_LIMITS} from '../../shared/constants.js';
+import {DEFAULT_SETTINGS,MAP_CATALOG,MODES,TIME_LIMITS,SCORE_LIMITS,CHAT_PRESETS} from '../../shared/constants.js';
 import {CHARACTER_IDS} from '../../shared/characters.js';
 import {sanitizeName} from '../../shared/names.js';
 const errors={
@@ -27,7 +27,7 @@ const select=(values,value)=>{
   s.value=String(value);return s;
 };
 let root,net,screen='online',tab=0,youId='',room=null,rooms=[],message='',refreshTimer,clockTimer,modal,identity,openSerial=0,status='idle',settingsEditing=false;
-let debugPanel,debugTimer,sceneView,pauseActions,matchNotice,result=null,lastPlayers=[];
+let debugPanel,debugTimer,sceneView,pauseActions,matchNotice,chatBar=null,result=null,lastPlayers=[];
 const clearTimers=()=>{clearInterval(refreshTimer);clearInterval(clockTimer);clearInterval(debugTimer);debugPanel=null;};
 function closeModal() {
   const editing=settingsEditing;
@@ -40,7 +40,7 @@ function close() {
 function stopScene() {
   if(!sceneView) return;
   sceneView.close();sceneView=null;pauseActions?.remove();pauseActions=null;
-  matchNotice?.remove();matchNotice=null;
+  matchNotice?.remove();matchNotice=null;chatBar?.remove();chatBar=null;
   window.guliDebug?.stopOnlineScene();root?.classList.remove('in-match');
 }
 function beginScene(info) {
@@ -51,6 +51,13 @@ function beginScene(info) {
     sceneView.close();sceneView=null;toast('ম্যাপ খোলা যায়নি');send('room_leave');return;
   }
   root.classList.add('in-match');screen='match';
+  // Preset quick chat buttons (5 fixed Bangla lines, no free text).
+  chatBar?.remove();
+  chatBar=el('div',undefined,'on-chat');
+  CHAT_PRESETS.forEach((text,i)=>{
+    const b=el('button',text,'on-chat-btn');b.type='button';b.onclick=()=>sceneView?.chat(i);chatBar.append(b);
+  });
+  document.body.append(chatBar);
   const card=document.querySelector('#pause-screen .fh-card');
   if(!card) return;
   pauseActions=el('div',undefined,'on-pause-actions');
@@ -224,7 +231,8 @@ function renderLobby(body) {
       const item=el('div',undefined,'on-player'+(p.id===youId?' self':''));
       if(team) item.classList.add(team);
       item.append(portrait(p.characterId),el('span',(p.id===room.hostId?'♛ ':'')+p.name),
-        el('span',p.ready?'✓ তৈরি':'তৈরি নয়'),el('span',p.pingMs+' ms',p.pingMs<80?'ping-good':p.pingMs<160?'ping-mid':'ping-bad'));
+        el('span',p.offline?'অফলাইন':(p.ready?'✓ তৈরি':'তৈরি নয়'),p.offline?'ping-bad':''),
+        el('span',p.offline?'':p.pingMs+' ms',p.pingMs<80?'ping-good':p.pingMs<160?'ping-mid':'ping-bad'));
       if(host && p.id!==youId) item.append(button('বের করো',()=>{
         const box=popup('এই খেলোয়াড়কে বের করবে?');box.append(button('নিশ্চিত করো',()=>{send('kick',{playerId:p.id});closeModal();}));
       }));
@@ -248,9 +256,17 @@ function renderResults(body) {
   if(!result) {body.append(el('p','ফলাফল নেই'));return;}
   const rows=(result.sc||[]).slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]||b[3]-a[3]);
   const winner=result.winner===null||result.winner===undefined?null:lastPlayers.find(p=>p.slot===result.winner);
+  const teamMode=room?.settings.mode==='team';
+  const teamName=t=>t==='blue'?'নীল দল':t==='red'?'লাল দল':'';
   const head=el('div',undefined,'on-result-head');
-  head.append(el('h3',winner?'বিজয়ী: '+winner.name:'ড্র'),
+  const winText=teamMode?(result.team?teamName(result.team):'ড্র'):(winner?'বিজয়ী: '+winner.name:'ড্র');
+  head.append(el('h3',winText),
     el('p',result.reason==='sudden'?'সাডেন ডেথে জিতল':result.reason==='score'?'স্কোর সীমায় পৌঁছে গেল':'সময় শেষ'+(result.sudden?' · সাডেন ডেথ':''),'on-summary'));
+  if(teamMode) {
+    const ts={blue:0,red:0};
+    for(const [slot,score] of result.sc||[]) {const p=lastPlayers.find(x=>x.slot===slot);if(p?.team==='red') ts.red+=score;else ts.blue+=score;}
+  head.append(el('p','নীল '+ts.blue+' : '+ts.red+' লাল','on-summary'));
+  }
   body.append(head);
   const table=el('div',undefined,'on-results');
   const cols='grid-template-columns:34px 44px minmax(70px,1fr) 52px 44px 52px 64px';
@@ -263,7 +279,8 @@ function renderResults(body) {
   rows.forEach(([slot,score,kills,deaths,holdMs],i)=>{
     const p=lastPlayers.find(x=>x.slot===slot)||{name:'',characterId:'durjoy'};
     const mvp=i===0 && (score>0 || rows.length===1);
-    const name=el('span',(mvp?'★ ':'')+p.name);
+    const teamTag=p.team==='blue'?'নীল ':p.team==='red'?'লাল ':'';
+    const name=el('span',(mvp?'★ ':'')+(teamMode&&teamTag?'['+teamTag.trim()+'] ':'')+p.name);
     table.append(row([String(i+1),portrait(p.characterId),name,String(score),String(kills),String(deaths),Math.round((holdMs||0)/1000)+' সে.'],slot===sceneSlot()?'self':''));
   });
   body.append(table);
@@ -293,7 +310,11 @@ function connect() {
 function bind(url) {
   net=new NetClient(url,identity);
   net.addEventListener('status',e=>{status=e.detail;render();});
-  net.addEventListener('welcome',()=>{screen='online';room=null;render();});
+  net.addEventListener('welcome',e=>{
+    // Keep the reconnect token for this tab so a dropped connection can resume the seat.
+    try {sessionStorage.setItem('guli.resume',e.detail.resumeToken);} catch {}
+    screen='online';room=null;render();
+  });
   net.addEventListener('joined',e=>{youId=e.detail.youId;screen='lobby';result=null;message='';render();});
   net.addEventListener('room_list',e=>{rooms=e.detail.rooms;if(screen==='online' && tab===0 && status==='ready') renderList();});
   net.addEventListener('lobby_state',e=>{
@@ -308,7 +329,7 @@ function bind(url) {
   net.addEventListener('snap',e=>sceneView?.receive(e.detail));
   net.addEventListener('place',e=>{if(sceneView) window.guliDebug?.placeOnlinePlayer(e.detail);});
   net.addEventListener('player_left',e=>sceneView?.left(e.detail.slot));
-  for(const type of ['bullet_spawn','hit','damage','explosion','death','respawn','pickup_taken','pickup_spawn','loadout','nade_shot','melee','match_info','flag_event']) net.addEventListener(type,e=>sceneView?.onEvent(type,e.detail));
+  for(const type of ['bullet_spawn','hit','damage','explosion','death','respawn','pickup_taken','pickup_spawn','loadout','nade_shot','melee','match_info','flag_event','player_joined','chat_preset']) net.addEventListener(type,e=>sceneView?.onEvent(type,e.detail));
   net.addEventListener('match_end',e=>{
     result=e.detail;stopScene();screen='results';closeModal();message='';
     if(matchNotice) {matchNotice.remove();matchNotice=null;}
@@ -344,6 +365,8 @@ export async function openOnline() {
   const serial=++openSerial;
   identity={name:sanitizeName(window.guliDebug?.Settings?.name||localStorage.getItem('guli.name')||'বন্ধু')||'বন্ধু',
     characterId:window.guliDebug?.Settings?.character||localStorage.getItem('guli.character')||'durjoy'};
+  try {const token=sessionStorage.getItem('guli.resume');if(token) identity.resumeToken=token;} catch {}
+  // A restored page (app backgrounded then resumed) must not try to resume a dead connection; the server decides.
   if(!CHARACTER_IDS.includes(identity.characterId)) identity.characterId='durjoy';
   root=el('div',undefined,'on-root');document.body.append(root);
   if(new URLSearchParams(location.search).get('debug')==='net') {

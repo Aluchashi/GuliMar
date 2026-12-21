@@ -1,6 +1,7 @@
 import {SampleBuffer,DelayController} from './interpolation.js';
 import {MOTION,COMBAT,FLAG} from '../../shared/config.js';
 import {WEAPONS,GRENADES,PICKUP_WEAPONS,START_WEAPON,START_NADES} from '../../shared/weapons.js';
+import {CHAT_PRESETS} from '../../shared/constants.js';
 
 // Client-side data for an online match: remote movement buffers, own combat state
 // (from server loadout/damage events), visual bullets and effects.
@@ -19,6 +20,7 @@ export class MotionView {
     this.matchInfo=null;this.flag={st:0,x:0,y:0,by:null,at:0};this.ended=false;
     this.pickups=(info.pickups||[]).map((p,i)=>({i,type:p.ty,x:p.x,y:p.y,active:true,weapon:null}));
     this.bullets=[];this.nades=[];this.gas=[];this.effects=[];this.feed=[];
+    this.chats=new Map();this.chatAt=0;
     this.lastInput=0;
     for(const p of info.players) if(p.id!==youId) this.remotes.set(p.slot,{
       ...p,buffer:new SampleBuffer({discontinuityDistance:184}),last:0,leftAt:null,hp:100,dead:false
@@ -117,6 +119,14 @@ export class MotionView {
       if(this.matchInfo) this.matchInfo.flag=this.flag;
     } else if(type==='match_end') {
       this.ended=true;
+    } else if(type==='player_joined') {
+      // Mid-match join: add the new player to the lobby list and the remote avatars.
+      if(!this.info.players.some(p=>p.id===m.id)) this.info.players.push({...m});
+      this.names.set(m.slot,m.name);
+      this.remotes.set(m.slot,{...m,buffer:new SampleBuffer({discontinuityDistance:184}),last:0,leftAt:null,hp:100,dead:false,carrying:false});
+    } else if(type==='chat_preset') {
+      const text=CHAT_PRESETS[m.i];
+      if(text) this.chats.set(m.o,{text,t:0});
     } else if(type==='melee') {
       if(m.o===this.meSlot) {if(this.selfPos) this.effects.push({type:'swing',x:this.selfPos.x,y:this.selfPos.y-6,a:m.a,t:0,life:0.16});}
       else {const r=this.remotes.get(m.o);const s=r&&r.buffer.sample(now-this.delay.delay);if(s) this.effects.push({type:'swing',x:s.x,y:s.y-6,a:m.a,t:0,life:0.16});}
@@ -158,6 +168,13 @@ export class MotionView {
     this.sound(def.kind==='flame'?'flame':def.snd);
     this.net.send('fire',{a:Math.round(a*1000)/1000,q:this.seq++ & 65535});
   }
+  // Preset quick chat (no free text). Server rate-limits to one per 800 ms.
+  chat(i) {
+    const now=performance.now();
+    if(now-this.chatAt<800 || this.self.dead) return;
+    this.chatAt=now;
+    this.net.send('chat_preset',{i});
+  }
   reload() {this.net.send('reload');}
   switchSlot(idx) {this.net.send('switch',{idx});}
   throwNade(p,type) {
@@ -196,6 +213,7 @@ export class MotionView {
     for(let i=this.effects.length-1;i>=0;i--) {const e=this.effects[i];e.t+=dt;if(e.t>=e.life) this.effects.splice(i,1);}
     for(let i=this.gas.length-1;i>=0;i--) if(now>=this.gas[i].until) this.gas.splice(i,1);
     for(let i=this.feed.length-1;i>=0;i--) {const f=this.feed[i];f.t+=dt;if(f.t>=2.8) this.feed.splice(i,1);}
+    for(const [slot,c] of this.chats) {c.t+=dt;if(c.t>=1.8) this.chats.delete(slot);}
     if(this.self.hitmark) {this.self.hitmark.t-=dt;if(this.self.hitmark.t<=0) this.self.hitmark=null;}
   }
   avatars() {

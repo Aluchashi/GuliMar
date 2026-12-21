@@ -185,6 +185,21 @@ globalThis.createGuliOnlineScene=function(ctx) {
     canvas.fillStyle='#f42a41';canvas.beginPath();canvas.arc(21,-43+wave,9,0,Math.PI*2);canvas.fill();
     canvas.restore();
   }
+  // Preset quick-chat speech bubble above a head.
+  function drawBubble(x,y,text,age) {
+    const pop=Math.min(1,age*8);
+    canvas.save();
+    canvas.font='700 15px Hind Siliguri, Noto Sans Bengali, sans-serif';
+    const tw=canvas.measureText(text).width,bw=tw+22,bh=30;
+    const bx=x-bw/2,by=y-bh-10*pop;
+    canvas.globalAlpha=Math.max(0,Math.min(1,(1.8-age)/0.3));
+    canvas.fillStyle='#fff4dc';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+    canvas.beginPath();canvas.roundRect(bx,by,bw,bh,10);canvas.fill();canvas.stroke();
+    canvas.beginPath();canvas.moveTo(x-7,by+bh-1);canvas.lineTo(x,by+bh+9);canvas.lineTo(x+7,by+bh-1);canvas.closePath();canvas.fill();canvas.stroke();
+    canvas.fillStyle='#0b2a24';canvas.textAlign='center';canvas.textBaseline='middle';
+    canvas.fillText(text,x,by+bh/2+1);
+    canvas.restore();
+  }
   function draw() {
     const s=getState(),v=s.online.view,now=v.now(),self=v.self,t=s.elapsed;
     drawPickups(s);
@@ -207,6 +222,14 @@ globalThis.createGuliOnlineScene=function(ctx) {
       if(self.carrying) drawFlag(s.player.x+14,s.player.y-6,t,0.9);
     }
     drawEffects(s);
+    // Speech bubbles from preset quick chat.
+    for(const r of v.avatars()) {
+      if(r.dead) continue;
+      const ch=v.chats.get(r.slot);
+      if(ch) drawBubble(r.x,r.y-34,ch.text,ch.t);
+    }
+    const own=v.chats.get(v.meSlot);
+    if(own && !self.dead) drawBubble(s.player.x,s.player.y-34,own.text,own.t);
   }
   function hud() {
     const s=getState(),v=s.online.view,{w,h}=viewSize(),now=v.now(),self=v.self;
@@ -252,13 +275,21 @@ globalThis.createGuliOnlineScene=function(ctx) {
       const rows=info.sc||[];
       const mine=rows.find(r=>r[0]===v.meSlot);
       const target=s.online.info.settings.scoreLimit;
-      drawLabel('আমার পয়েন্ট: '+(mine?mine[1]:0)+' / '+target,w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
-      const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]).slice(0,3);
-      let rankY=72;
-      for(let i=0;i<top.length;i++) {
-        const r=top[i];
-        drawLabel((i+1)+'. '+(v.names.get(r[0])||'')+'  '+r[1],w-16,rankY,font(14),r[0]===v.meSlot?'#ffc93c':'#fff4dc','#0b2a24',4,'right');
-        rankY+=20;
+      const teamMode=s.online.info.settings.mode==='team';
+      if(teamMode && info.ts) {
+        // Team mode: Blue vs Red team scores.
+        drawLabel('নীল '+info.ts[0],w/2-100,32,font(16),'#8fd6ff','#0b2a24',4,'right');
+        drawLabel('লাল '+info.ts[1],w/2+100,32,font(16),'#ff9a9f','#0b2a24',4,'left');
+        drawLabel('আমার অবদান: '+(mine?mine[1]:0),w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
+      } else {
+        drawLabel('আমার পয়েন্ট: '+(mine?mine[1]:0)+' / '+target,w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
+        const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]).slice(0,3);
+        let rankY=72;
+        for(let i=0;i<top.length;i++) {
+          const r=top[i];
+          drawLabel((i+1)+'. '+(v.names.get(r[0])||'')+'  '+r[1],w-16,rankY,font(14),r[0]===v.meSlot?'#ffc93c':'#fff4dc','#0b2a24',4,'right');
+          rankY+=20;
+        }
       }
       // Arrow towards the flag (hidden while you carry it).
       if(!(f.st===1 && f.by===v.meSlot) && (f.st!==1 || v.avatars().some(a=>a.slot===f.by))) {

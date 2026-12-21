@@ -46,3 +46,7 @@
 .on-result-row.self {outline:3px solid #ffc93c}
 .on-result-row .on-portrait,.on-result-row .on-portrait canvas {width:30px;height:30px}
 @media(max-height:420px) {.on-result-row {padding:0 4px}.on-result-row .on-portrait,.on-result-row .on-portrait canvas {width:24px;height:24px}}
+.on-chat {position:fixed;left:50%;bottom:6px;transform:translateX(-50%);display:flex;gap:4px;z-index:60;max-width:96vw;flex-wrap:wrap;justify-content:center;pointer-events:none}
+.on-chat-btn {pointer-events:auto;font:700 13px "Hind Siliguri",sans-serif;color:#0b2a24;background:#fff4dc;border:2px solid #0b2a24;border-radius:10px;padding:4px 8px;min-height:34px;cursor:pointer;box-shadow:0 2px 0 #0b2a24}
+.on-chat-btn:active {transform:translateY(2px);box-shadow:none}
+@media(max-height:420px) {.on-chat {bottom:2px;gap:3px}.on-chat-btn {font-size:12px;padding:2px 6px;min-height:30px}}

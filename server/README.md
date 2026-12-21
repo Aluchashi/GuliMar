@@ -64,3 +64,12 @@ spawn protection and pickups for an online match. Weapon numbers come from the
 existing `js/weapons.js` through `shared/weapons.js`; online-only values live in
 `COMBAT` in `shared/config.js`. `PROTOCOL_VERSION` is 2, so APKs built with
 protocol 1 show "গেম আপডেট করো" until they are rebuilt.
+
+## Teams, reconnect and chat (Phase 5)
+
+Team mode keeps a team score (`teamScores`) and turns friendly fire off.
+A disconnected player keeps the seat for `RECONNECT_MS` (default 30000 ms);
+`hello` with `resumeToken` inside the window restores the same id, team, slot
+and score. The host role moves to the next active player after the window.
+Preset chat is limited to the 5 `CHAT_PRESETS` entries and one message per
+800 ms per player.

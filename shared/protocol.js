@@ -5,7 +5,7 @@ import {LIMITS} from './config.js';
 export {PROTOCOL_VERSION};
 export const TYPES = Object.freeze(Object.fromEntries(
   ('hello welcome ping pong room_create room_join quick_match room_list joined room_leave lobby_state ready team_swap settings_update kick start return_lobby match_state error state snap match_start player_left respawn_request place '
-  +'fire reload switch nade melee bullet_spawn hit damage explosion death respawn pickup_spawn pickup_taken loadout nade_shot rematch match_info flag_event match_end').split(' ').map(x=>[x,x])));
+  +'fire reload switch nade melee bullet_spawn hit damage explosion death respawn pickup_spawn pickup_taken loadout nade_shot rematch match_info flag_event match_end player_joined chat_preset').split(' ').map(x=>[x,x])));
 export const ERRORS = 'bad_message version_mismatch rate_limited name_invalid room_not_found room_full room_running already_in_room not_in_room not_host bad_state cannot_start kicked server_busy too_many_rooms server_restart'.split(' ');
 const str = n => v => typeof v==='string' && v.length>0 && v.length<=n;
 const int = (a,b) => v => Number.isSafeInteger(v) && v>=a && v<=b;
@@ -22,7 +22,7 @@ const sf = {mode:one(MODES),mapId:one(MAP_CATALOG.map(m=>m.id)),maxPlayers:int(2
   timeLimitSec:one(TIME_LIMITS),scoreLimit:one(SCORE_LIMITS),isPublic:bool};
 const settings = obj(sf);
 const partial = obj(Object.fromEntries(Object.entries(sf).map(([k,f])=>[k,opt(f)])));
-const player = obj({id,name:str(100),characterId:one(CHARACTER_IDS),team,ready:bool,pingMs:int(0,2000)});
+const player = obj({id,name:str(100),characterId:one(CHARACTER_IDS),team,ready:bool,pingMs:int(0,2000),offline:opt(bool)});
 const room = obj({code,mapId:sf.mapId,mode:sf.mode,players:int(0,16),maxPlayers:int(2,16),hostName:str(100)});
 const map = obj({id:sf.mapId,name:str(100),maxPlayers:int(2,16)});
 const finite=(a,b)=>v=>Number.isFinite(v) && v>=a && v<=b;
@@ -39,7 +39,8 @@ function globalWeapons() {
 const hp=int(0,100);
 const motionRow=v=>Array.isArray(v) && v.length===7 &&
   [slot,coord,coord,velocity,velocity,flags,hp].every((f,i)=>f(v[i]));
-const spawn=obj({slot,id,name:str(100),characterId:one(CHARACTER_IDS),team,x:coord,y:coord});
+const spawnFields={slot,id,name:str(100),characterId:one(CHARACTER_IDS),team,x:coord,y:coord};
+const spawn=obj(spawnFields);
 const pickupPoint=obj({ty:pickupType,x:coord,y:coord});
 const loadSlot=obj({k:weaponKey,mag:int(0,9999),res:int(-1,99999)});
 const schemas = {
@@ -70,9 +71,12 @@ const schemas = {
   nade_shot:{i:int(0,2147483647),o:slot,ty:one(['bomaa','paad']),x:coord,y:coord,vx:velocity,vy:velocity,fuse:finite(0,5),st:time},
   // Flag, score and results (Phase 4).
   rematch:{},
-  match_info:{s:time,endsAt:time,sudden:bool,flag:flagInfo,sc:arr(scoreRow,16)},
+  match_info:{s:time,endsAt:time,sudden:bool,flag:flagInfo,sc:arr(scoreRow,16),ts:opt(arr(int(0,1000000),2))},
   flag_event:{ev:one(['taken','dropped','returned']),by:killer,x:coord,y:coord,at:time},
   match_end:{winner:killer,team:one(['blue','red',null]),sudden:bool,reason:one(['score','time','sudden','waiting']),sc:arr(scoreRow,16)},
+  // Phase 5: mid-match join and preset chat.
+  player_joined:spawnFields,
+  chat_preset:{i:int(0,4),o:opt(slot)},
   error:{code:one(ERRORS),fatal:opt(bool),reason:opt(one(['not_enough_players','team_empty','not_all_ready']))}
 };
 export function validate(msg) {

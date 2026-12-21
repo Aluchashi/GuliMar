@@ -29,7 +29,7 @@ function client(url) {
     }};
 }
 test('online lobby flow and connection protections', {timeout:30000},async()=>{
-  const app=createServer(readConfig({PORT:'0',ALLOW_NO_ORIGIN:'1',NODE_ENV:'production',ALLOWED_ORIGINS:'https://example.com'}));
+  const app=createServer(readConfig({PORT:'0',ALLOW_NO_ORIGIN:'1',NODE_ENV:'production',ALLOWED_ORIGINS:'https://example.com',RECONNECT_MS:'200'}));
   app.server.listen(0,'127.0.0.1');await once(app.server,'listening');
   const port=app.server.address().port,url='ws://127.0.0.1:'+port;
   const clients=[];

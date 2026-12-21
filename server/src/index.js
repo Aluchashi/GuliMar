@@ -15,7 +15,7 @@ import {log} from './log.js';
 import {MotionSessions} from './motion.js';
 
 export function createServer(config=readConfig()) {
-  const sockets=new Set(), pending=new Map();
+  const sockets=new Set(), pending=new Map(), resumes=new Map();
   const send=(p,msg)=>{
     if(p.ws.readyState===WebSocket.OPEN) p.ws.send(encode(msg));
   };
@@ -39,7 +39,8 @@ export function createServer(config=readConfig()) {
         }
       }
     },LIMITS.lobbyCoalesceMs));
-  },log,{start:r=>motion.start(r),leave:(r,p)=>motion.leave(r,p),stop:r=>motion.stop(r)});
+  },log,{start:r=>motion.start(r),leave:(r,p)=>motion.leave(r,p),stop:r=>motion.stop(r),
+    join:(r,p)=>motion.join(r,p),disconnect:(r,p)=>motion.disconnect(r,p),gone:p=>{if(p.token) resumes.delete(p.token);}});
   const server=http.createServer((req,res)=>{
     const origin=req.headers.origin;
     if(origin && allowedOrigin(origin,config)) {res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}
@@ -69,7 +70,9 @@ export function createServer(config=readConfig()) {
     ws.on('pong',()=>{p.lastPong=Date.now();});
     ws.on('error',()=>{});
     ws.on('close',()=>{
-      clearTimeout(helloTimer);sockets.delete(p);if(p.room) rooms.remove(p);
+      clearTimeout(helloTimer);sockets.delete(p);
+      // Keep the seat for the reconnect window; the room removes the player when it expires.
+      if(p.room) rooms.disconnect(p);
     });
     ws.on('message',(data,isBinary)=>{
       try {
@@ -84,13 +87,34 @@ export function createServer(config=readConfig()) {
         if(!p.id) {
           if(m.t!=='hello') {error(p,'bad_state',true);return;}
           if(m.v!==PROTOCOL_VERSION) {error(p,'version_mismatch',true);return;}
+          // Reconnect: a valid token inside the window restores the seat, team, slot and score.
+          const old=m.resumeToken && resumes.get(m.resumeToken);
+          const oldRoom=old && old.disconnected && old.room && rooms.rooms.get(old.room);
+          if(old && oldRoom) {
+            clearTimeout(old.resumeTimer);
+            old.room=null;old.resumed=true;
+            Object.assign(p,{id:old.id,name:old.name,characterId:old.characterId,room:oldRoom.code,ready:old.ready,team:old.team,token:old.token,disconnected:false,pingMs:0});
+            oldRoom.players=oldRoom.players.map(x=>x===old?p:x);
+            resumes.set(p.token,p);
+            clearTimeout(helloTimer);
+            send(p,{t:'welcome',playerId:p.id,resumeToken:p.token,serverTime:Date.now(),limits:{maxPlayers:16},maps:MAP_CATALOG});
+            send(p,{t:'joined',code:oldRoom.code,youId:p.id});
+            if(oldRoom.state==='running') motion.rejoin(oldRoom,p);
+            rooms.notify(oldRoom);
+            return;
+          }
           const name=sanitizeName(m.name);
           if(!name || !CHARACTER_IDS.includes(m.characterId)) {error(p,'name_invalid',true);return;}
           if([...sockets].filter(x=>x.id).length>=config.maxPlayers) {error(p,'server_busy',true);return;}
-          Object.assign(p,{id:randomBytes(4).toString('hex'),name,characterId:m.characterId,pingMs:0});
+          const token=randomBytes(16).toString('hex');
+          Object.assign(p,{id:randomBytes(4).toString('hex'),name,characterId:m.characterId,pingMs:0,token});
+          resumes.set(token,p);
           clearTimeout(helloTimer);
-          send(p,{t:'welcome',playerId:p.id,resumeToken:randomBytes(16).toString('hex'),serverTime:Date.now(),
-            limits:{maxPlayers:16},maps:MAP_CATALOG});return;
+          send(p,{t:'welcome',playerId:p.id,resumeToken:token,serverTime:Date.now(),
+            limits:{maxPlayers:16},maps:MAP_CATALOG});
+          // Drop tokens of finished rooms lazily so the map does not grow for ever.
+          if(resumes.size>2000) for(const [k,v] of resumes) if(!v.room && !v.disconnected) resumes.delete(k);
+          return;
         }
         if(m.t==='ping') {
           p.pingMs=m.rtt;send(p,{t:'pong',c:m.c,s:Date.now()});
@@ -104,6 +128,12 @@ export function createServer(config=readConfig()) {
         }
         if(m.t==='state') {motion.message(rooms.rooms.get(p.room),p,m);return;}
         if(['fire','reload','switch','nade','melee'].includes(m.t)) {motion.message(rooms.rooms.get(p.room),p,m);return;}
+        if(m.t==='chat_preset') {
+          const now=Date.now();
+          if(now-(p.chatAt||0)<800) return;
+          p.chatAt=now;
+          motion.chat(rooms.rooms.get(p.room),p,m.i);return;
+        }
         if(m.t==='respawn_request') {motion.respawn(rooms.rooms.get(p.room),p);return;}
         if(m.t==='room_list' && m.rooms===undefined) {send(p,{t:'room_list',rooms:rooms.list()});return;}
         let err;

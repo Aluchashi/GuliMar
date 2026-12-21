@@ -90,7 +90,7 @@ export class MotionSessions {
       const loadout=defaultLoadout();
       entries.set(p.id,{slot,player:p,x:spawn.x,y:spawn.y,vx:0,vy:0,f:0,q:null,fuel:100,
         hp:100,dead:false,protectUntil:0,respawnAt:0,respawn:null,kills:0,deaths:0,history:[],
-        score:0,holdMs:0,
+        score:0,holdMs:0,disconnected:!!p.disconnected,
         ...loadout});
     });
     const startAt=nowMs()+3000,endsAt=startAt+room.settings.timeLimitSec*1000;
@@ -100,6 +100,8 @@ export class MotionSessions {
       lastLog:0,
       // The Bangladesh flag: st 0 = home, 1 = carried, 2 = dropped.
       flag:{st:0,x:map.flagSpawn.x,y:map.flagSpawn.y,by:null,at:0,blockedUntil:0},
+      // Team mode keeps one score per team; solo mode uses each player's own score.
+      teamScores:{blue:0,red:0},
       sudden:false,ended:false,infoAt:0};
     this.active.set(room.code,session);
     const players=room.players.map(p=>{
@@ -163,7 +165,7 @@ export class MotionSessions {
         session.sudden=true;
         this.broadcast(session,{t:'match_state',state:'running',sudden:true});
       } else {
-        this.finishMatch(session,top[0]??null,'time');return;
+        this.finishMatch(session,this.leadSlot(session,top[0]),'time');return;
       }
     }
     for(const e of session.entries.values()) {
@@ -182,7 +184,7 @@ export class MotionSessions {
     if(n%2!==0) return;
     const f=session.flag;
     const rows=[...session.entries.values()].map(e=>[e.slot,round(e.x),round(e.y),Math.round(e.vx),Math.round(e.vy),
-      (e.f&15)|(e.dead?16:0)|(now<e.protectUntil?32:0)|(f.st===1&&f.by===e.slot?64:0),e.hp]);
+      (e.f&15)|(e.dead||e.disconnected?16:0)|(now<e.protectUntil?32:0)|(f.st===1&&f.by===e.slot?64:0),e.hp]);
     const s=now,number=session.n++;
     const common=rows.length<=6?encode({t:'snap',n:number,s,p:rows}):null;
     for(const p of room.players) {
@@ -194,7 +196,12 @@ export class MotionSessions {
   }
   // ---------- Damage, death, respawn ----------
   damage(session,e,amount,bySlot,kind,now=nowMs()) {
-    if(e.dead || now<e.protectUntil) return false;
+    if(e.dead || e.disconnected || now<e.protectUntil) return false;
+    // Team mode: friendly fire is off.
+    if(session.room.settings.mode==='team' && bySlot!==null && bySlot!==undefined) {
+      const attacker=this.entryBySlot(session,bySlot);
+      if(attacker && attacker.player.team===e.player.team) return false;
+    }
     e.hp=Math.max(0,e.hp-Math.round(amount));
     this.broadcast(session,{t:'damage',to:e.slot,by:bySlot??null,hp:e.hp,a:Math.round(amount),k:kind});
     if(e.hp<=0) this.kill(session,e,bySlot,kind,now);
@@ -204,7 +211,7 @@ export class MotionSessions {
     if(victim.dead) return;
     victim.dead=true;victim.deaths++;victim.hp=0;victim.vx=0;victim.vy=0;
     victim.respawnAt=now+COMBAT.respawnMs;
-    const killer=bySlot===null||bySlot===undefined?null:[...session.entries.values()].find(e=>e.slot===bySlot&&e!==victim);
+    const killer=bySlot===null||bySlot===undefined?null:[...session.entries.values()].find(e=>e.slot===bySlot&&e!==victim&&!e.disconnected);
     // Killing the flag carrier scores more; the flag drops where the carrier fell.
     const wasCarrier=session.flag.st===1 && session.flag.by===victim.slot;
     if(killer) killer.kills++;
@@ -222,11 +229,18 @@ export class MotionSessions {
     for(const e of session.entries.values()) if(e.slot===slot) return e;
     return null;
   }
+  // The player slot that represents a winning key (slot in solo, team name in team mode).
+  leadSlot(session,key) {
+    if(key===null || key===undefined) return null;
+    if(session.room.settings.mode!=='team') return key;
+    const list=[...session.entries.values()].filter(e=>e.player.team===key).sort((a,b)=>b.score-a.score);
+    return list.length?list[0].slot:null;
+  }
   stepFlag(session,now) {
     const f=session.flag,map=session.map;
     if(f.st===1) {
       const c=this.entryBySlot(session,f.by);
-      if(!c || c.dead) {this.dropFlag(session,now);return;}
+      if(!c || c.dead || c.disconnected) {this.dropFlag(session,now);return;}
       f.x=c.x;f.y=c.y;
       // The carrier earns one point per second held.
       c.holdMs+=COMBAT.bulletStepMs;
@@ -244,7 +258,7 @@ export class MotionSessions {
     }
     // A living, non-protected player who touches the flag picks it up.
     for(const e of session.entries.values()) {
-      if(e.dead || now<e.protectUntil) continue;
+      if(e.dead || e.disconnected || now<e.protectUntil) continue;
       if(f.st===2 && f.by===e.slot && now<f.blockedUntil) continue;
       if(Math.abs(e.x-f.x)>FLAG.pickupX || Math.abs(e.y-f.y)>FLAG.pickupY) continue;
       f.st=1;f.by=e.slot;f.at=0;f.blockedUntil=0;e.holdMs=0;
@@ -263,7 +277,13 @@ export class MotionSessions {
   scoreRows(session) {
     return [...session.entries.values()].map(e=>[e.slot,e.score,e.kills,e.deaths,Math.round(e.holdMs)]);
   }
+  // Leading keys at the top: player slots (solo) or team names (team mode).
   topScores(session) {
+    if(session.room.settings.mode==='team') {
+      const {blue,red}=session.teamScores;
+      if(blue===red) return ['blue','red'];
+      return [blue>red?'blue':'red'];
+    }
     let max=-1,list=[];
     for(const e of session.entries.values()) {
       if(e.score>max) {max=e.score;list=[e.slot];}
@@ -275,23 +295,79 @@ export class MotionSessions {
     const f=session.flag;
     return {t:'match_info',s:now,endsAt:session.endsAt,sudden:session.sudden,
       flag:{st:f.st,x:round(f.x),y:round(f.y),by:f.st===1?f.by:null,at:f.st===2?f.at:0},
-      sc:this.scoreRows(session)};
+      sc:this.scoreRows(session),
+      ...(session.room.settings.mode==='team'?{ts:[session.teamScores.blue,session.teamScores.red]}:{})};
   }
   award(session,e,points,now) {
     if(session.ended) return;
+    const teamMode=session.room.settings.mode==='team';
     e.score+=points;
+    if(teamMode) session.teamScores[e.player.team==='red'?'red':'blue']+=points;
     if(session.sudden) {this.finishMatch(session,e.slot,'sudden');return;}
-    if(e.score>=session.room.settings.scoreLimit) this.finishMatch(session,e.slot,'score');
+    const limit=session.room.settings.scoreLimit;
+    if((teamMode?session.teamScores[e.player.team==='red'?'red':'blue']:e.score)>=limit) this.finishMatch(session,e.slot,'score');
   }
   finishMatch(session,winnerSlot,reason) {
     if(session.ended) return;
     session.ended=true;
     const winner=winnerSlot??null;
-    const team=winner===null?null:(this.entryBySlot(session,winner)?.player.team??null);
+    const teamMode=session.room.settings.mode==='team';
+    const winnerEntry=winner===null?null:this.entryBySlot(session,winner);
+    const team=teamMode&&winnerEntry?(winnerEntry.player.team==='red'?'red':'blue'):(winner===null?null:(winnerEntry?.player.team??null));
     const sc=this.scoreRows(session);
     this.broadcast(session,{t:'match_end',winner,team,sudden:session.sudden,reason,sc});
     this.broadcast(session,{t:'match_state',state:'ended',sudden:session.sudden});
     this.onEnd(session.room);
+  }
+  // Mid-match join and reconnect: add (or restore) a player in the running session.
+  join(room,p) {
+    const session=this.active.get(room.code);
+    if(!session) return;
+    const existing=session.entries.get(p.id);
+    if(existing) {existing.player=p;existing.disconnected=false;this.sendStart(session,existing);return;}
+    const used=new Set([...session.entries.values()].map(e=>e.slot));
+    let slot=0;while(used.has(slot)&&slot<16) slot++;
+    if(slot>=16) return;
+    const now=nowMs(),map=session.map;
+    const pool=map.spawns[room.settings.mode==='team'?(p.team==='red'?'red':'blue'):'ffa'];
+    const fp=session.flag.st!==1?session.flag:null;
+    const sp=pickRespawn(pool,session.entries,null,fp);
+    const e={slot,player:p,x:sp.x,y:sp.y,vx:0,vy:0,f:0,q:null,fuel:100,hp:100,dead:false,
+      protectUntil:now+COMBAT.spawnProtectMs,respawnAt:0,respawn:null,kills:0,deaths:0,history:[],
+      score:0,holdMs:0,disconnected:false,...defaultLoadout()};
+    session.entries.set(p.id,e);
+    this.broadcast(session,{t:'player_joined',slot,id:p.id,name:p.name,characterId:p.characterId,team:p.team,x:round(sp.x),y:round(sp.y)},p);
+    this.sendStart(session,e);
+    this.log('match_join',{code:room.code,slot});
+  }
+  rejoin(room,p) {
+    const session=this.active.get(room.code);
+    const e=session?.entries.get(p.id);
+    if(!e) return;
+    e.player=p;e.disconnected=false;
+    this.sendStart(session,e);
+  }
+  // First match_start for a player joining or reconnecting to a running match.
+  sendStart(session,e) {
+    const room=session.room,now=nowMs();
+    const players=[...session.entries.values()].map(x=>({slot:x.slot,id:x.player.id,name:x.player.name,
+      characterId:x.player.characterId,team:x.player.team,x:round(x.x),y:round(x.y)}));
+    const pickups=session.pickups.filter(p=>p.active).map(p=>({ty:p.type,x:p.x,y:p.y}));
+    this.sendTo(session,e.player,{t:'match_start',mapId:session.map.id,serverTime:now,startAt:now-1000,
+      endsAt:session.endsAt,settings:room.settings,players,pickups});
+    this.sendLoadout(e);
+  }
+  disconnect(room,p) {
+    const session=this.active.get(room.code),e=session?.entries.get(p.id);
+    if(!e) return;
+    e.disconnected=true;e.vx=0;e.vy=0;
+    if(session.flag.st===1 && session.flag.by===e.slot) {session.flag.x=e.x;session.flag.y=e.y;this.dropFlag(session,nowMs());}
+  }
+  // Preset quick chat: the server only relays one of the 5 fixed presets.
+  chat(room,player,i) {
+    const session=this.active.get(room?.code),e=session?.entries.get(player.id);
+    if(!session || !e || e.disconnected) return;
+    this.broadcast(session,{t:'chat_preset',o:e.slot,i});
   }
   respawnEntry(session,e,now) {
     e.dead=false;e.hp=100;e.x=e.respawn.x;e.y=e.respawn.y;e.vx=0;e.vy=0;e.f=0;e.fuel=100;
@@ -304,7 +380,7 @@ export class MotionSessions {
   // ---------- Client messages ----------
   message(room,player,m) {
     const session=this.active.get(room?.code),e=session?.entries.get(player.id);
-    if(!session || !e) return;
+    if(!session || !e || e.disconnected) return;
     const now=nowMs();
     if(m.t==='state') {
       if(!newerSequence(m.q,e.q)) return;
@@ -397,7 +473,7 @@ export class MotionSessions {
     e.meleeReadyAt=now+COMBAT.meleeCooldownMs;
     this.broadcast(session,{t:'melee',o:e.slot,a});
     for(const t of session.entries.values()) {
-      if(t===e || t.dead) continue;
+      if(t===e || t.dead || t.disconnected) continue;
       const dx=t.x-e.x,dy=t.y-e.y,d=Math.hypot(dx,dy);
       if(d>COMBAT.meleeRange) continue;
       let diff=Math.atan2(dy,dx)-a;
@@ -440,7 +516,7 @@ export class MotionSessions {
         const lag=Math.max(0,Math.min(COMBAT.maxLagCompMs,shooter?.player?.pingMs||0));
         const at=now-lag;
         for(const t of session.entries.values()) {
-          if(t===shooter || t.dead) continue;
+          if(t===shooter || t.dead || t.disconnected) continue;
           if(Math.abs(t.x-b.x)>400 || Math.abs(t.y-b.y)>400) continue;
           const p=rewindPosition(t.history,at)||{x:t.x,y:t.y};
           // Swept segment from the previous substep point to the new point.
@@ -496,7 +572,7 @@ export class MotionSessions {
       if(now<g.nextTick) continue;
       g.nextTick=now+COMBAT.gasTickMs;
       for(const e of session.entries.values()) {
-        if(e.dead) continue;
+        if(e.dead || e.disconnected) continue;
         const dx=(e.x-g.x)/COMBAT.gasRadius,dy=(e.y-g.y)/(COMBAT.gasRadius*0.85);
         if(dx*dx+dy*dy>1) continue;
         this.damage(session,e,COMBAT.gasDamage,g.o,'paad',now);
@@ -507,7 +583,7 @@ export class MotionSessions {
     const by=bySlot===null||bySlot===undefined?null:[...session.entries.values()].find(e=>e.slot===bySlot);
     this.broadcast(session,{t:'explosion',x:round(x),y:round(y),r:Math.round(radius),k:kind,by:bySlot??null});
     for(const e of session.entries.values()) {
-      if(e.dead || e===by) continue;
+      if(e.dead || e.disconnected || e===by) continue;
       const dx=e.x-x,dy=e.y-y,d=Math.hypot(dx,dy)||1;
       if(d>=radius*0.88) continue;
       const fall=1-d/radius;
@@ -526,7 +602,7 @@ export class MotionSessions {
         continue;
       }
       for(const e of session.entries.values()) {
-        if(e.dead) continue;
+        if(e.dead || e.disconnected) continue;
         if(Math.abs(e.x-pk.x)>=COMBAT.pickupRadiusX || Math.abs(e.y-pk.y)>=COMBAT.pickupRadiusY) continue;
         if(pk.type==='health') {
           if(e.hp>=100) continue;
@@ -585,7 +661,7 @@ export class MotionSessions {
       clearTimeout(session.waitTimer);
       session.waitTimer=setTimeout(()=>{
         const top=this.topScores(session);
-        this.finishMatch(session,top.length===1?top[0]:null,'waiting');
+        this.finishMatch(session,top.length===1?this.leadSlot(session,top[0]):null,'waiting');
       },20000);
     }
   }

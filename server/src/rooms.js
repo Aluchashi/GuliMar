@@ -1,5 +1,5 @@
 import {randomInt} from 'node:crypto';
-import {CODE_ALPHABET,DEFAULT_SETTINGS,MAP_CATALOG,COUNTDOWN_SECONDS} from '../../shared/constants.js';
+import {CODE_ALPHABET,DEFAULT_SETTINGS,MAP_CATALOG,COUNTDOWN_SECONDS,RECONNECT_MS} from '../../shared/constants.js';
 import {validate} from '../../shared/protocol.js';
 import {LIMITS} from '../../shared/config.js';
 export class RoomManager {
@@ -31,10 +31,15 @@ export class RoomManager {
     this.rooms.set(code,r);this.add(r,p);this.log('room_created',{code,mode:s.mode,map:s.mapId});return null;
   }
   add(r,p) {
-    p.room=r.code;p.ready=r.players.length===0;p.team=null;
+    p.room=r.code;p.ready=r.players.length===0 || r.state==='running';p.team=null;p.disconnected=false;
+    // Team mode: every join (lobby or mid-match) goes to the smaller team.
     if(r.settings.mode==='team') p.team=this.smaller(r);
-    r.players.push(p);this.touch(r);
+    r.players.push(p);
+    if(r.state==='running') this.hooks.join?.(r,p);
+    this.touch(r);
   }
+  // A running team player's team can only be assigned by the server: auto-balance.
+  smallerActive(r) {return this.smaller(r);}
   smaller(r) {
     const blue=r.players.filter(p=>p.team==='blue').length,red=r.players.filter(p=>p.team==='red').length;
     return blue<=red?'blue':'red';
@@ -43,29 +48,54 @@ export class RoomManager {
     if(p.room) return 'already_in_room';
     const r=this.rooms.get(code.trim().toUpperCase());
     if(!r) return 'room_not_found';
-    if(r.state!=='lobby') return 'room_running';
-    if(r.players.length>=r.settings.maxPlayers) return 'room_full';
+    // Mid-match join is allowed while the room has a free seat.
+    if(!['lobby','countdown','running'].includes(r.state)) return 'room_running';
+    if(this.activeCount(r)>=r.settings.maxPlayers) return 'room_full';
     this.add(r,p);return null;
   }
+  activeCount(r) {return r.players.filter(p=>!p.disconnected).length;}
   quick(p) {
     if(p.room) return 'already_in_room';
-    const r=[...this.rooms.values()].filter(r=>r.settings.isPublic && r.state==='lobby' && r.players.length<r.settings.maxPlayers)
-      .sort((a,b)=>b.players.length-a.players.length)[0];
+    const r=[...this.rooms.values()].filter(r=>r.settings.isPublic && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers)
+      .sort((a,b)=>(a.state==='lobby'?0:1)-(b.state==='lobby'?0:1)||b.players.length-a.players.length)[0];
     return r?this.join(p,r.code):this.create(p);
   }
   touch(r) {r.lastActivityAt=Date.now();this.notify(r);}
+  // Socket closed: keep the seat, team, slot and score for a reconnect window.
+  disconnect(p) {
+    const r=this.rooms.get(p.room);
+    if(!r || p.disconnected) return;
+    p.disconnected=true;
+    this.hooks.disconnect?.(r,p);
+    const windowMs=this.config.resumeMs||RECONNECT_MS;
+    clearTimeout(p.resumeTimer);
+    p.resumeTimer=setTimeout(()=>{if(p.disconnected && p.room===r.code) this.remove(p);},windowMs);
+    p.resumeTimer.unref?.();
+    if(r.state==='countdown' && r.hostId===p.id) {
+      const next=r.players.find(x=>!x.disconnected && x.id!==p.id);
+      if(next) {r.hostId=next.id;next.ready=true;}
+    }
+    this.touch(r);
+  }
   remove(p) {
     const r=this.rooms.get(p.room);p.room=null;p.ready=false;p.team=null;
-    if(!r) return;
+    clearTimeout(p.resumeTimer);p.resumeTimer=null;p.disconnected=false;
+    if(!r) {this.hooks.gone?.(p);return;}
     r.players=r.players.filter(x=>x!==p);
     this.hooks.leave?.(r,p);
+    this.hooks.gone?.(p);
     if(!r.players.length) {this.close(r,'empty');return;}
-    if(r.hostId===p.id) {r.hostId=r.players[0].id;r.players[0].ready=true;}
+    const active=r.players.filter(x=>!x.disconnected);
+    if(r.hostId===p.id) {
+      const next=active[0]||r.players[0];
+      r.hostId=next.id;next.ready=true;
+    }
     if(r.state==='countdown') {clearTimeout(r.timer);r.state='lobby';}
     this.touch(r);
   }
   close(r,reason) {
     clearTimeout(r.timer);this.hooks.stop?.(r);this.rooms.delete(r.code);
+    for(const x of r.players) {clearTimeout(x.resumeTimer);x.room=null;this.hooks.gone?.(x);}
     this.log('room_closed',{code:r.code,reason});
   }
   finish(r) {
@@ -125,13 +155,13 @@ export class RoomManager {
     this.touch(r);return null;
   }
   list() {
-    return [...this.rooms.values()].filter(r=>r.settings.isPublic && r.state==='lobby' && r.players.length<r.settings.maxPlayers)
+    return [...this.rooms.values()].filter(r=>r.settings.isPublic && ['lobby','countdown','running'].includes(r.state) && this.activeCount(r)<r.settings.maxPlayers)
       .sort((a,b)=>b.players.length-a.players.length).slice(0,20)
-      .map(r=>({code:r.code,mapId:r.settings.mapId,mode:r.settings.mode,players:r.players.length,maxPlayers:r.settings.maxPlayers,hostName:r.players.find(p=>p.id===r.hostId).name}));
+      .map(r=>({code:r.code,mapId:r.settings.mapId,mode:r.settings.mode,players:this.activeCount(r),maxPlayers:r.settings.maxPlayers,hostName:r.players.find(p=>p.id===r.hostId)?.name||''}));
   }
   snapshot(r) {
     return {t:'lobby_state',code:r.code,state:r.state,hostId:r.hostId,settings:r.settings,
-      players:r.players.map(({id,name,characterId,team,ready,pingMs})=>({id,name,characterId,team,ready,pingMs})),serverTime:Date.now()};
+      players:r.players.map(({id,name,characterId,team,ready,pingMs,disconnected})=>({id,name,characterId,team,ready,pingMs,...(disconnected?{offline:true}:{})})),serverTime:Date.now()};
   }
   cleanup(now=Date.now()) {
     for(const r of this.rooms.values()) if(r.state==='lobby' && now-r.lastActivityAt>LIMITS.lobbyIdleMs) {
