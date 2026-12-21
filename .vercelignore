@@ -1,7 +1,8 @@
+render.yaml
 server/
 android/
-node_modules/
 docs/
 scripts/
+node_modules/
 www/
 tests/

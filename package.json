@@ -12,7 +12,8 @@
     "test:integration": "node --test integration/*.test.mjs",
     "maps:validate": "node scripts/validate-map.mjs",
     "web": "node scripts/dev-web.cjs",
-    "loadtest": "node scripts/loadtest.js"
+    "loadtest": "node scripts/loadtest.js",
+    "check:online": "node scripts/check-online.js"
   },
   "engines": {
     "node": ">=24"
