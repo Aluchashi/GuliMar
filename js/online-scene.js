@@ -223,11 +223,17 @@ globalThis.createGuliOnlineScene=function(ctx) {
     for(const r of v.avatars()) {
       if(r.dead) continue;
       avatar(r,r.alpha,r.hp,false,r.carrying);
-      if(r.carrying) drawFlag(r.x+14,r.y-6,t,0.9);
+      if(r.carrying) {
+        drawFlag(r.x+14,r.y-6,t,0.9);
+        drawLabel((r.name||'')+' · পতাকা নিয়ে',r.x,r.y-74,'800 15px Hind Siliguri, Noto Sans Bengali, sans-serif','#ffc93c','#0b2a24',4,'center');
+      }
     }
     if(!self.dead) {
       avatar(s.player,1,self.hp,now<self.protectUntil,self.carrying);
-      if(self.carrying) drawFlag(s.player.x+14,s.player.y-6,t,0.9);
+      if(self.carrying) {
+        drawFlag(s.player.x+14,s.player.y-6,t,0.9);
+        drawLabel('তুমি পতাকা নিয়ে আছো',s.player.x,s.player.y-74,'800 15px Hind Siliguri, Noto Sans Bengali, sans-serif','#ffc93c','#0b2a24',4,'center');
+      }
     }
     drawEffects(s);
     // Speech bubbles from preset quick chat.
@@ -243,7 +249,8 @@ globalThis.createGuliOnlineScene=function(ctx) {
     const s=getState(),v=s.online.view,{w,h}=viewSize(),now=v.now(),self=v.self;
     const font=(px)=>'700 '+px+'px Hind Siliguri, Noto Sans Bengali, sans-serif';
     // Kill feed: same wording as offline ("killer মারছে victimকে weapon দিয়ে").
-    let fy=100;
+    // Kill feed starts below the top cards, flag banner and scoreboard.
+    let fy=196;
     for(const f of v.feed) {
       const alpha=clamp((2.8-f.t)/0.9,0,1)*0.85;
       canvas.globalAlpha=alpha;
@@ -257,67 +264,102 @@ globalThis.createGuliOnlineScene=function(ctx) {
       fy+=22;
     }
     canvas.globalAlpha=1;
-    // Own health, weapon and ammo: bottom strip.
-    const bx=18,by=64,bw=220,bh=14;
-    canvas.fillStyle='rgba(11,42,36,0.72)';canvas.beginPath();canvas.roundRect(bx-8,by-22,bw+16,54,10);canvas.fill();
-    canvas.fillStyle='#fff4dc';canvas.font=font(15);canvas.textAlign='left';canvas.textBaseline='alphabetic';
-    canvas.fillText(self.dead?'মৃত্যু':s.player.name,bx,by-5);
-    canvas.fillStyle='#0b2a24';canvas.fillRect(bx,by,bw,bh);
-    canvas.fillStyle=self.hp>50?'#7bd93a':self.hp>25?'#ffc93c':'#f42a41';
-    canvas.fillRect(bx+1,by+1,(bw-2)*Math.max(0,self.hp)/100,bh-2);
+    // Top HUD in the same cream poster-card style as the offline game, scaled like offline.
+    const INK='#0b2a24',CREAM='#fff4dc',YEL='#ffc93c',GRN='#006a4e',GRNL='#0b8f6a',RED='#f42a41',REDD='#b3162a';
+    const disp=(px)=>'800 '+px+'px Hind Siliguri, Noto Sans Bengali, sans-serif';
+    const panel=(x,y,pw,ph,r=14,fill=CREAM)=>{
+      canvas.fillStyle=INK;canvas.beginPath();canvas.roundRect(x,y+4,pw,ph,r);canvas.fill();
+      canvas.fillStyle=fill;canvas.beginPath();canvas.roundRect(x,y,pw,ph,r);canvas.fill();
+      canvas.strokeStyle=INK;canvas.lineWidth=3;canvas.beginPath();canvas.roundRect(x,y,pw,ph,r);canvas.stroke();
+    };
+    const txt=(text,x,y,f,fill,align='left',stroke=0,sw=3)=>drawLabel(text,x,y,f,fill,INK,stroke,align);
+    const info=v.matchInfo,f=v.flag,rows=info?.sc||[];
+    const mine=rows.find(r=>r[0]===v.meSlot);
+    const target=s.online.info.settings.scoreLimit;
+    const teamMode=s.online.info.settings.mode==='team';
     const slot=self.slots[self.idx],def=slot?.key?(window.GULI_WEAPONS?.WEAPONS||{})[slot.key]:null;
     const ammo=self.dead?'':def?((now<self.reloadUntil?'রিলোড...':String(slot.mag))+' / '+(slot.reserve===-1?'∞':String(slot.reserve))):'';
-    drawLabel((def?def.name:'')+(ammo?'  '+ammo:''),bx+bw+12,by+8,font(16),'#fff4dc','#0b2a24',4,'left');
-    drawLabel('বোমা ×'+(bn?bn(self.nades):String(self.nades)),bx+bw+12,by+24,font(13),'#ffc93c','#0b2a24',3,'left');
-    // Ping.
-    drawLabel((v.net.rtt||0)+' ms',w-16,26,font(14),'#fff4dc','#0b2a24',3,'right');
-    // Timer, score, top three and flag status (Phase 4).
-    const info=v.matchInfo;
+    const num=n=>bn?bn(n):String(n);
+    canvas.save();
+    const HS=1.18,cx=w/2,topY=12;
+    canvas.translate(cx,0);canvas.scale(HS,HS);canvas.translate(-cx,0);
+    // Left card: own life, fuel, weapon and bombs.
+    const lc={x:cx-345,y:topY,w:262,h:96};
+    panel(lc.x,lc.y,lc.w,lc.h);
+    txt(self.dead?'তুমি মরে গেছ':s.player.name,lc.x+14,lc.y+18,disp(15),INK);
+    txt((v.net.rtt||0)+' ms',lc.x+lc.w-12,lc.y+18,font(12),GRN,'right');
+    const bar=(x,y,bw,bh,frac,fill)=>{
+      canvas.fillStyle='rgba(11,42,36,0.14)';canvas.beginPath();canvas.roundRect(x,y,bw,bh,Math.min(6,bh/2));canvas.fill();
+      if(frac>0) {canvas.fillStyle=fill;canvas.beginPath();canvas.roundRect(x,y,Math.max(6,bw*frac),bh,Math.min(6,bh/2));canvas.fill();}
+    };
+    const bx0=lc.x+14,bw0=lc.w-28;
+    bar(bx0,lc.y+28,bw0,18,Math.max(0,self.hp)/100,self.hp>50?GRNL:self.hp>25?YEL:RED);
+    txt('প্রাণ',bx0+7,lc.y+37,font(11),CREAM,'left',1,3);
+    txt(num(Math.max(0,Math.ceil(self.hp))),bx0+bw0-7,lc.y+37,disp(13),CREAM,'right',1,3);
+    bar(bx0,lc.y+50,bw0,12,Math.max(0,Math.min(100,s.player.fuel||0))/100,YEL);
+    txt('জ্বালানি',bx0+7,lc.y+56,font(10),INK);
+    txt((def?def.name:'')+(ammo?'  '+ammo:''),bx0,lc.y+80,font(13),INK);
+    txt('বোমা ×'+num(self.nades),bx0+bw0,lc.y+80,font(13),REDD,'right');
+    // Centre card: timer and team scores (or solo score line).
+    const cc={x:cx-78,y:topY,w:156,h:96};
+    panel(cc.x,cc.y,cc.w,cc.h);
     if(info) {
       const remain=Math.max(0,(info.endsAt-now)/1000);
       const mm=String(Math.floor(remain/60)).padStart(2,'0'),ss=String(Math.floor(remain%60)).padStart(2,'0');
-      drawLabel(info.sudden?'সাডেন ডেথ!':mm+':'+ss,w/2,30,font(info.sudden?20:24),info.sudden?'#ffc93c':'#fff4dc','#0b2a24',5,'center');
-      const f=v.flag;
-      const status=f.st===1?'পতাকা বাহক: '+(v.names.get(f.by)||''):f.st===2?'পতাকা পড়ে আছে · '+Math.max(0,Math.ceil((f.at-now)/1000))+' সে.':'পতাকা ঘরে আছে';
-      drawLabel(status,w/2,62,font(17),f.st===1?'#ffc93c':'#fff4dc','#0b2a24',4,'center');
-      const rows=info.sc||[];
-      const mine=rows.find(r=>r[0]===v.meSlot);
-      const target=s.online.info.settings.scoreLimit;
-      const teamMode=s.online.info.settings.mode==='team';
+      txt(info.sudden?'সাডেন ডেথ!':num(mm+':'+ss),cx,cc.y+32,disp(info.sudden?20:30),info.sudden||remain<=30?RED:INK,'center');
       if(teamMode && info.ts) {
-        // Team mode: Blue vs Red team scores.
-        drawLabel('নীল '+info.ts[0],w/2-100,32,font(16),'#8fd6ff','#0b2a24',4,'right');
-        drawLabel('লাল '+info.ts[1],w/2+100,32,font(16),'#ff9a9f','#0b2a24',4,'left');
-        drawLabel('আমার অবদান: '+(mine?mine[1]:0),w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
-      } else {
-        drawLabel('আমার পয়েন্ট: '+(mine?mine[1]:0)+' / '+target,w-16,48,font(15),'#ffc93c','#0b2a24',4,'right');
-        const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]).slice(0,3);
-        let rankY=72;
-        for(let i=0;i<top.length;i++) {
-          const r=top[i];
-          drawLabel((i+1)+'. '+(v.names.get(r[0])||'')+'  '+r[1],w-16,rankY,font(14),r[0]===v.meSlot?'#ffc93c':'#fff4dc','#0b2a24',4,'right');
-          rankY+=20;
-        }
+        txt('নীল '+num(info.ts[0]),cc.x+12,cc.y+70,disp(17),'#127ba8','left');
+        txt('লাল '+num(info.ts[1]),cc.x+cc.w-12,cc.y+70,disp(17),REDD,'right');
+      } else txt('পয়েন্ট '+num(mine?mine[1]:0)+' / '+num(target),cx,cc.y+70,font(14),GRN,'center');
+    } else txt('অপেক্ষা...',cx,cc.y+48,font(16),GRN,'center');
+    // Right card: own score, then a readable top-three scoreboard.
+    const rc={x:cx+83,y:topY,w:262,h:96};
+    panel(rc.x,rc.y,rc.w,rc.h);
+    txt(teamMode?'আমার অবদান':'আমার পয়েন্ট',rc.x+14,rc.y+20,font(13),GRN);
+    txt(num(mine?mine[1]:0),rc.x+14,rc.y+52,disp(32),REDD);
+    txt('/ '+num(target),rc.x+rc.w-14,rc.y+58,disp(18),INK,'right');
+    const top=rows.slice().sort((a,b)=>b[1]-a[1]||b[2]-a[2]||b[3]-a[3]).slice(0,3);
+    if(top.length) {
+      const lb={x:rc.x,y:topY+158,w:rc.w,h:14+top.length*26};
+      panel(lb.x,lb.y,lb.w,lb.h,12);
+      top.forEach((r,i)=>{
+        const y=lb.y+20+i*26,isMe=r[0]===v.meSlot;
+        if(isMe) {canvas.fillStyle=YEL;canvas.beginPath();canvas.roundRect(lb.x+8,y-11,lb.w-16,22,7);canvas.fill();}
+        txt(num(i+1)+'.',lb.x+18,y,disp(14),INK);
+        txt(v.names.get(r[0])||'',lb.x+44,y,font(14),isMe?INK:GRN);
+        txt(num(r[1]),lb.x+lb.w-16,y,disp(15),isMe?INK:REDD,'right');
+      });
+    }
+    // Flag banner under the timer: clear who carries the flag.
+    let banner,fill=CREAM;
+    if(f.st===1) {banner='পতাকা নিয়েছে: '+(v.names.get(f.by)||'');fill=YEL;}
+    else if(f.st===2) {banner='পতাকা পড়ে আছে · '+num(Math.max(0,Math.ceil((f.at-now)/1000)))+' সে.';fill=YEL;}
+    else banner='পতাকা ঘরে আছে';
+    const bannerY=topY+106,bh2=40;
+    canvas.font=disp(19);
+    const tw=canvas.measureText(banner).width+72;
+    panel(cx-tw/2,bannerY,tw,bh2,12,fill);
+    drawFlag(cx-tw/2+26,bannerY+32,s.elapsed,0.45);
+    txt(banner,cx-tw/2+46,bannerY+bh2/2+1,disp(19),INK);
+    canvas.restore();
+    // Arrow towards the flag (hidden while you carry it).
+    if(info && !(f.st===1 && f.by===v.meSlot) && (f.st!==1 || v.avatars().some(a=>a.slot===f.by))) {
+      let fx=f.x,fy=f.y;
+      if(f.st===1) {const a=v.avatars().find(r=>r.slot===f.by);fx=a.x;fy=a.y-30;}
+      const z=s.zoom||1;
+      const sx=(fx-s.camera.x)*z,sy=(fy-s.camera.y)*z;
+      const inView=sx>50 && sx<w-50 && sy>50 && sy<h-50;
+      let ax,ay,ang;
+      if(inView) {ax=sx;ay=sy-74+Math.sin((s.elapsed||0)*5)*4;ang=Math.PI/2;}
+      else {
+        const dx=sx-w/2,dy=sy-h/2;
+        const k=Math.min((w/2-50)/Math.max(1,Math.abs(dx)),(h/2-50)/Math.max(1,Math.abs(dy)));
+        ax=w/2+dx*k;ay=h/2+dy*k;ang=Math.atan2(dy,dx);
       }
-      // Arrow towards the flag (hidden while you carry it).
-      if(!(f.st===1 && f.by===v.meSlot) && (f.st!==1 || v.avatars().some(a=>a.slot===f.by))) {
-        let fx=f.x,fy=f.y;
-        if(f.st===1) {const a=v.avatars().find(r=>r.slot===f.by);fx=a.x;fy=a.y-30;}
-        const z=s.zoom||1;
-        const sx=(fx-s.camera.x)*z,sy=(fy-s.camera.y)*z;
-        const inView=sx>50 && sx<w-50 && sy>50 && sy<h-50;
-        let ax,ay,ang;
-        if(inView) {ax=sx;ay=sy-74+Math.sin((s.elapsed||0)*5)*4;ang=Math.PI/2;}
-        else {
-          const dx=sx-w/2,dy=sy-h/2;
-          const k=Math.min((w/2-50)/Math.max(1,Math.abs(dx)),(h/2-50)/Math.max(1,Math.abs(dy)));
-          ax=w/2+dx*k;ay=h/2+dy*k;ang=Math.atan2(dy,dx);
-        }
-        canvas.save();canvas.translate(ax,ay);canvas.rotate(ang);
-        canvas.fillStyle='#ffc93c';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
-        canvas.beginPath();canvas.moveTo(14,0);canvas.lineTo(-8,-10);canvas.lineTo(-8,10);canvas.closePath();canvas.fill();canvas.stroke();
-        canvas.restore();
-      }
+      canvas.save();canvas.translate(ax,ay);canvas.rotate(ang);
+      canvas.fillStyle='#ffc93c';canvas.strokeStyle='#0b2a24';canvas.lineWidth=3;
+      canvas.beginPath();canvas.moveTo(14,0);canvas.lineTo(-8,-10);canvas.lineTo(-8,10);canvas.closePath();canvas.fill();canvas.stroke();
+      canvas.restore();
     }
     // Hit marker.
     if(self.hitmark) {
