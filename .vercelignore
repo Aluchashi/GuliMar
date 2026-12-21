@@ -1,0 +1,7 @@
+server/
+android/
+node_modules/
+docs/
+scripts/
+www/
+tests/

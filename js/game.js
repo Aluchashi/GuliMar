@@ -4780,7 +4780,7 @@
       icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M8 27a34 34 0 0 1 48 0" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><path d="M17 37a22 22 0 0 1 30 0" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/><circle cx="32" cy="48" r="6" fill="currentColor"/></svg>' },
     { id: 'bots', name: 'হেলমেট বাহিনী', sub: 'বটদের সঙ্গে একা লড়াই', soon: '', ready: true,
       icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M11 44a21 21 0 0 1 42 0v6H11z" fill="currentColor" stroke="#0b2a24" stroke-width="4" stroke-linejoin="round"/><rect x="19" y="36" width="26" height="11" rx="5" fill="#0b2a24"/><rect x="23" y="39" width="8" height="4" rx="2" fill="#ffc93c"/></svg>' },
-    { id: 'online', name: 'পতাকা তুলে ধরো', sub: 'অনলাইনে সবাই মিলে — টিম বা সোলো', soon: 'শীঘ্রই · অনলাইন', ready: false,
+    { id: 'online', name: 'পতাকা তুলে ধরো', sub: 'অনলাইনে সবাই মিলে — টিম বা সোলো', soon: 'শীঘ্রই · অনলাইন', ready: true,
       icon: '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="17" y="9" width="6" height="46" rx="3" fill="currentColor" stroke="#0b2a24" stroke-width="2.5"/><path d="M25 13h27l-6 10 6 10H25z" fill="#f42a41" stroke="#0b2a24" stroke-width="3.5" stroke-linejoin="round"/></svg>' },
   ];
   let pendingMode = 'bots';
@@ -4855,6 +4855,7 @@
         const m = modeById(c.dataset.mode);
         if (!m.ready) return;
         uiSound();
+        if (m.id === 'online') { window.dispatchEvent(new Event('guli-online-open')); return; }
         pendingMode = m.id;
         openSetup();
       });
@@ -5505,7 +5506,7 @@
 
   // Small read-only handle for debugging and automated checks.
   window.guliDebug = {
-    state: () => state, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
+    state: () => state, portraitCanvas, drawMapThumb, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
     WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
     zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
     menuRulesText, openHelp, openCredits, showMenu, newMatch, setPaused, updateRotateHint, hideFirstHint,

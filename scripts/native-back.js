@@ -6,6 +6,7 @@
   const app = cap.registerPlugin ? cap.registerPlugin('App') : cap.Plugins && cap.Plugins.App;
   if (!app) return;
   app.addListener('backButton', () => {
+    if (window.guliOnlineBack?.()) return;
     const visible = id => {
       const el = document.getElementById(id);
       return el && !el.classList.contains('hidden') ? el : null;

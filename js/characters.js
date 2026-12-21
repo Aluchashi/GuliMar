@@ -3,16 +3,17 @@
    Characters are drawn with the built-in placeholder art (no image files needed, fully offline). */
 (function () {
   'use strict';
+  if (globalThis.GULI_CHARACTERS) return;
 
   const DEFAULT_ORDER = ['extras', 'jetpack', 'armBack', 'legBack', 'torso', 'head', 'headwear', 'legFront', 'armFront'];
 
   // Random name list for the select screen and for bots.
-  window.GULI_NAMES = [
+  globalThis.GULI_NAMES = [
     'কালু', 'মনু', 'ফটিক', 'লালু', 'বদরু', 'ছোটন', 'বাবলু', 'রতন', 'পল্টু', 'ঝন্টু',
     'নান্টু', 'কুদ্দুস', 'মিঠু', 'রুবি', 'মিনু', 'পারুল', 'লিপি', 'হাবলু', 'টুনু', 'জবা',
   ];
 
-  window.GULI_CHARACTERS = [
+  globalThis.GULI_CHARACTERS = [
     {
       id: 'durjoy', nameBn: 'দুর্জয়', nameEn: 'Durjoy', hat: 'headband', scale: 1.0,
       tagline: 'ছোট্ট গুলেল, বিশাল সাহস',
