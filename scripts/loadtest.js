@@ -67,7 +67,7 @@ function connect(url,i,local,encode) {
   return {ws,wait,send,delayedState,fire:a=>send('fire',{a,q:seq++&65535}),nade:type=>send('nade',{type,a:Math.random()*6.28}),measure:on=>{measuring=on;},stats:()=>({up,down,snaps})};
 }
 async function run(n,url,child,encode) {
-  const clients=[];let timer;
+  const clients=[];let timer,measuring=false;
   try {
     for(let i=0;i<n;i++) {
       const c=connect(url,i,!!child,encode);clients.push(c);await once(c.ws,'open');

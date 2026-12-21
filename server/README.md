@@ -21,6 +21,7 @@ For a separate local web server, run `npm run web` in another terminal. Open
 | NODE_ENV | development | Enables production origin policy when set to production |
 | ALLOWED_ORIGINS | empty | Comma-separated exact web origins |
 | TRUST_PROXY | 0 | Set to 1 only behind a trusted proxy |
+| RECONNECT_MS | 30000 | Reconnect window in ms; after it the seat is freed and the host role moves |
 | MAX_ROOMS | 40 | Maximum active rooms |
 | MAX_PLAYERS_TOTAL | 200 | Maximum connected, authenticated players |
 | ALLOW_NO_ORIGIN | 0 | Permit origin-less clients in production when set to 1 |
@@ -31,7 +32,8 @@ off in production unless an origin-less client is intentionally supported.
 
 ## Render
 
-Create a Web Service from the repository root. Use Singapore if it is suitable
+The root  blueprint sets these values. Or create a Web Service
+from the repository root. Use Singapore if it is suitable
 for your players. Set the build command to `npm --prefix server ci` and the
 start command to `node server/src/index.js`. Set `NODE_ENV=production` and
 `ALLOWED_ORIGINS=https://YOUR-VERCEL-DOMAIN`. Set `TRUST_PROXY=1` only if
@@ -73,3 +75,13 @@ A disconnected player keeps the seat for `RECONNECT_MS` (default 30000 ms);
 and score. The host role moves to the next active player after the window.
 Preset chat is limited to the 5 `CHAT_PRESETS` entries and one message per
 800 ms per player.
+
+## Movement sanity (Phase 6)
+
+A `state` message that moves a player faster than the game allows (pad launch
+1050 px/s, fall cap 1100 px/s, run 250 px/s) is rejected: the server keeps its
+last position and sends `place` with `why: "correction"` so the client snaps
+back. Limits live in `COMBAT` (`stateMaxPxPerSec`, `stateTolerancePx`,
+`stateMaxWindowMs`, `stateMaxVx`, `stateMaxVy`) in `shared/config.js`. The
+metric `sanityRejects` counts rejected steps.
+

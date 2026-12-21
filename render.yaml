@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: gulimar-online
+    runtime: node
+    region: singapore
+    buildCommand: npm --prefix server ci
+    startCommand: node server/src/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ALLOWED_ORIGINS
+        sync: false

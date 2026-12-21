@@ -1,0 +1,21 @@
+[
+  {
+    "clients": 16,
+    "seconds": "300.2",
+    "downBps": 4740,
+    "downP95": 4982,
+    "upBps": 1145,
+    "upP95": 1148,
+    "tickAvgMs": 2.423,
+    "tickMaxMs": 367.936,
+    "tickP99Ms": 18.961,
+    "statesPerSec": 244,
+    "snapsPerSec": 293,
+    "skipped": 0,
+    "heapStartMB": 10,
+    "heapEndMB": 24,
+    "rssStartMB": 57,
+    "rssEndMB": 71,
+    "cpuMs": 23453
+  }
+]

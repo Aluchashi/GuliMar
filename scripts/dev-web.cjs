@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
   '.json':'application/json; charset=utf-8','.css':'text/css; charset=utf-8','.png':'image/png','.woff2':'font/woff2','.webmanifest':'application/manifest+json'};
 const dirs=['js','shared','maps','client','assets','fonts','character','icons'];
-const files=['index.html','style.css','style-menu.css','style-refinements.css','config.js','config.json','scripts/collision-loader.js','manifest.json','manifest.webmanifest'];
+const files=['index.html','style.css','style-menu.css','style-refinements.css','config.js','config.json','collision-loader.js','manifest.json','manifest.webmanifest'];
 function createWebServer() {
   return http.createServer((req,res)=>{
     try {

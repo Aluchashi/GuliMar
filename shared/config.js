@@ -17,6 +17,9 @@ export const COMBAT = Object.freeze({
   respawnMs:3000, spawnProtectMs:2000,
   maxLagCompMs:200, maxLatencyMs:1000,
   maxSpeed:900, fireOriginX:24, fireOriginY:-6,
+  // Movement sanity (server checks a client-reported step; see motion.js message()).
+  // The fastest legitimate move is a pad launch / fall at 1050..1100 px/s horizontally 250.
+  stateMaxPxPerSec:1300, stateTolerancePx:28, stateMaxWindowMs:400, stateMaxVx:500, stateMaxVy:1200,
   bulletStepPx:10, pickupRadiusX:35, pickupRadiusY:43,
   meleeRange:86, meleeHalfAngle:1.15, meleeDamage:45, meleeCooldownMs:550,
   nadeCooldownMs:500, nadeSpeed:660, nadeGravity:1500,

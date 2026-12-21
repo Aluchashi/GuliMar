@@ -25,10 +25,9 @@ for (const file of ['assets', 'manifest.webmanifest', 'manifest.json', 'icons'])
 let html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 if (!html.includes('</body>')) throw new Error('Missing closing body tag');
 html = html.replace('</body>', '  <script src="native-back.js"></script>\n</body>');
-html = html.replace('scripts/collision-loader.js', 'collision-loader.js');
 fs.writeFileSync(path.join(out, 'index.html'), html);
 fs.copyFileSync(path.join(root, 'scripts', 'native-back.js'), path.join(out, 'native-back.js'));
-fs.copyFileSync(path.join(root, 'scripts', 'collision-loader.js'), path.join(out, 'collision-loader.js'));
+fs.copyFileSync(path.join(root, 'collision-loader.js'), path.join(out, 'collision-loader.js'));
 const webOrigin = process.env.GULIMAR_WEB_ORIGIN || 'https://YOUR-VERCEL-DOMAIN';
 if (!/^https:\/\/[^/]+$/.test(webOrigin)) throw new Error('GULIMAR_WEB_ORIGIN must be an HTTPS origin');
 const configPath = path.join(out, 'config.js');

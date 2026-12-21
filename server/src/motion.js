@@ -102,7 +102,7 @@ export class MotionSessions {
       flag:{st:0,x:map.flagSpawn.x,y:map.flagSpawn.y,by:null,at:0,blockedUntil:0},
       // Team mode keeps one score per team; solo mode uses each player's own score.
       teamScores:{blue:0,red:0},
-      sudden:false,ended:false,infoAt:0};
+      sudden:false,ended:false,infoAt:0,sanity:0};
     this.active.set(room.code,session);
     const players=room.players.map(p=>{
       const {slot,x,y}=entries.get(p.id);
@@ -125,7 +125,7 @@ export class MotionSessions {
       if(nowMs()-session.lastLog>=60000 || !session.lastLog) {
         session.lastLog=nowMs();
         this.log('motion_metrics',{code:room.code,tickAvgMs:session.ticks?session.tickMs/session.ticks:0,
-          tickMaxMs:session.tickMax,stateMessages:session.rx,snapshots:session.tx,bytes:session.bytes,skipped:session.skipped});
+          tickMaxMs:session.tickMax,stateMessages:session.rx,snapshots:session.tx,bytes:session.bytes,skipped:session.skipped,sanityRejects:session.sanity});
       }
     },60000);
     session.metrics.unref();
@@ -371,7 +371,7 @@ export class MotionSessions {
   }
   respawnEntry(session,e,now) {
     e.dead=false;e.hp=100;e.x=e.respawn.x;e.y=e.respawn.y;e.vx=0;e.vy=0;e.f=0;e.fuel=100;
-    e.protectUntil=now+COMBAT.spawnProtectMs;e.respawn=null;e.history=[];
+    e.protectUntil=now+COMBAT.spawnProtectMs;e.respawn=null;e.history=[];e.stateAt=undefined;
     Object.assign(e,defaultLoadout());
     this.broadcast(session,{t:'respawn',slot:e.slot,x:round(e.x),y:round(e.y),at:e.protectUntil});
     this.sendTo(session,e.player,{t:'place',x:round(e.x),y:round(e.y),why:'respawn',q:e.q??0});
@@ -385,7 +385,20 @@ export class MotionSessions {
     if(m.t==='state') {
       if(!newerSequence(m.q,e.q)) return;
       const x=Math.max(-50,Math.min(session.map.width+50,m.x)),y=Math.max(-200,Math.min(session.map.height+200,m.y));
-      Object.assign(e,{q:m.q,x,y,vx:m.vx,vy:m.vy,f:m.f,fuel:Math.max(0,Math.min(100,m.fuel))});
+      // Movement sanity (Phase 6): the client owns movement, so a step faster than the
+      // game can move is rejected and the client is put back at the server position.
+      if(e.stateAt!==undefined) {
+        const dt=Math.max(0,Math.min(COMBAT.stateMaxWindowMs,now-e.stateAt));
+        if(Math.hypot(x-e.x,y-e.y)>COMBAT.stateTolerancePx+COMBAT.stateMaxPxPerSec*dt/1000) {
+          session.sanity++;e.stateAt=now;
+          this.sendTo(session,e.player,{t:'place',x:round(e.x),y:round(e.y),why:'correction',q:e.q??0});
+          return;
+        }
+      }
+      e.stateAt=now;
+      const vx=Math.max(-COMBAT.stateMaxVx,Math.min(COMBAT.stateMaxVx,m.vx));
+      const vy=Math.max(-COMBAT.stateMaxVy,Math.min(COMBAT.stateMaxVy,m.vy));
+      Object.assign(e,{q:m.q,x,y,vx,vy,f:m.f,fuel:Math.max(0,Math.min(100,m.fuel))});
       session.rx++;
       if(!e.dead) {
         e.history.push({t:now,x,y});
@@ -642,7 +655,7 @@ export class MotionSessions {
     const sum=k=>all.reduce((n,s)=>n+s[k],0),ticks=sum('ticks');
     return {tickAvgMs:ticks?sum('tickMs')/ticks:0,tickMaxMs:Math.max(0,...all.map(s=>s.tickMax)),
       tickP99Ms:samples.length?samples[Math.floor((samples.length-1)*.99)]:0,
-      ticks,stateMessages:sum('rx'),snapshots:sum('tx'),bytes:sum('bytes'),skipped:sum('skipped')};
+      ticks,stateMessages:sum('rx'),snapshots:sum('tx'),bytes:sum('bytes'),skipped:sum('skipped'),sanityRejects:sum('sanity')};
   }
   leave(room,player) {
     const session=this.active.get(room.code),e=session?.entries.get(player.id);
