@@ -386,6 +386,10 @@
     }
     if (paused || (modal && !modal.classList.contains('hidden')) || hintOpen || e.ctrlKey || e.metaKey || e.altKey) return;
     if (state && !state.over && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (state && state.online) {
+      if (!paused && !e.ctrlKey && !e.metaKey && !e.altKey) keys[e.code] = true;
+      return;
+    }
     if (!e.repeat && state && !state.over) {
       const p = state.player;
       if (!p.dead) {
@@ -419,7 +423,7 @@
     mouse.down = false;
     mouse.prevDown = false;
     resetTouchInput();
-    if (state && !state.over) setPaused(true);
+    if (state && !state.over && !state.online) setPaused(true);
   });
 
   // Sound unlocks on the first tap / key anywhere (mobile browsers need a user gesture).
@@ -505,7 +509,7 @@
   window.addEventListener('resize', updateRotateHint);
   window.addEventListener('orientationchange', () => setTimeout(updateRotateHint, 120));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && state && !state.over) setPaused(true);
+    if (document.hidden && state && !state.over && !state.online) setPaused(true);
     else updateRotateHint();
   });
   window.addEventListener('keydown', (e) => {
@@ -1389,6 +1393,7 @@
         }
       }
     }
+    if (state && state.online) return;
     // Spikes and hot funnels hurt and knock the fighter away.
     if (map.hazards && f.spikeCd <= 0) {
       for (const hz of map.hazards) {
@@ -2551,6 +2556,7 @@
   // ---------- Main update ----------
   function update(dt) {
     if (!state) { menuT += dt; return; }
+    if (state.online) { onlineScene.update(dt, paused, rotatePaused); return; }
     if (paused || rotatePaused) { Sound.setJet(false); return; }
     updateEffects(dt);
     state.shake = Math.max(0, state.shake - 55 * dt);
@@ -4290,6 +4296,7 @@
     drawMapGadgets();
     drawGadgetSwitches();
     drawSceneryFront();
+    if (state.online) { onlineScene.draw(); ctx.restore(); onlineScene.hud(); return; }
 
     for (const pk of state.pickups) drawPickup(pk);
     for (const fp of state.fuels) drawFuel(fp);
@@ -5023,6 +5030,7 @@
   }
 
   function showMenu() {
+    if (state && state.online) onlineScene.stop();
     state = null;
     syncPauseButton();
     hideMatchOverlays();
@@ -5505,8 +5513,21 @@
   }
 
   // Small read-only handle for debugging and automated checks.
+  const onlineScene = globalThis.createGuliOnlineScene({
+    getState:()=>state,setState:s=>{state=s;},setMap:m=>{map=m;},setWorld:w=>{WORLD=w;},
+    maps:MAPS,character:charById,step:stepFighter,keys,touch,isTouch:IS_TOUCH,
+    resetInput:resetTouchInput,resume:forceResume,syncPause:syncPauseButton,camera:updateCamera,
+    effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label
+  });
+  function startOnlineScene(info,youId,view) {
+    hideMatchOverlays(); overlay.classList.add('hidden');
+    const ok=onlineScene.start(info,youId,view);
+    if (!ok) { showMenu(); return false; }
+    return true;
+  }
+  function stopOnlineScene() { if (state && state.online) showMenu(); }
   window.guliDebug = {
-    state: () => state, portraitCanvas, drawMapThumb, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
+    state: () => state, startOnlineScene, stopOnlineScene, placeOnlinePlayer:onlineScene.place, portraitCanvas, drawMapThumb, PV, Settings, charById, CHARACTERS, MAPS, PICKUP_WEAPONS, BOT_WEAPONS,
     WEAPONS, GRENADES, ZOOM_LEVELS, MATCH_MINUTES,
     zoomLevelsFor, zoomKeyFor, cycleZoom, resetZoom, toggleNadeType, nadeTypeName,
     menuRulesText, openHelp, openCredits, showMenu, newMatch, setPaused, updateRotateHint, hideFirstHint,

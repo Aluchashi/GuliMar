@@ -7,9 +7,9 @@ export const MODES = ['solo', 'team'];
 export const TIME_LIMITS = [300, 600, 900], SCORE_LIMITS = [100, 200, 300];
 // IDs match the current game data.
 export const MAP_CATALOG = [
-  {id:'dhaka',name:'ঢাকার ছাদ',maxPlayers:12},
-  {id:'sundarbans',name:'সুন্দরবন',maxPlayers:12},
-  {id:'haor',name:'বরফের হাওর',maxPlayers:12},
-  {id:'chander',name:'চাঁদের পাহাড়',maxPlayers:12}
+  {id:'dhaka',name:'ঢাকার ছাদ',maxPlayers:16},
+  {id:'sundarbans',name:'সুন্দরবন',maxPlayers:16},
+  {id:'haor',name:'বরফের হাওর',maxPlayers:16},
+  {id:'chander',name:'চাঁদের পাহাড়',maxPlayers:16}
 ];
 export const DEFAULT_SETTINGS = Object.freeze({mode:'solo',mapId:'dhaka',maxPlayers:8,timeLimitSec:600,scoreLimit:300,isPublic:true});

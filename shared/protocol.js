@@ -3,7 +3,7 @@ import {CHARACTER_IDS} from './characters.js';
 import {LIMITS} from './config.js';
 export {PROTOCOL_VERSION};
 export const TYPES = Object.freeze(Object.fromEntries(
-  'hello welcome ping pong room_create room_join quick_match room_list joined room_leave lobby_state ready team_swap settings_update kick start return_lobby match_state error'.split(' ').map(x=>[x,x])));
+  'hello welcome ping pong room_create room_join quick_match room_list joined room_leave lobby_state ready team_swap settings_update kick start return_lobby match_state error state snap match_start player_left respawn_request place'.split(' ').map(x=>[x,x])));
 export const ERRORS = 'bad_message version_mismatch rate_limited name_invalid room_not_found room_full room_running already_in_room not_in_room not_host bad_state cannot_start kicked server_busy too_many_rooms server_restart'.split(' ');
 const str = n => v => typeof v==='string' && v.length>0 && v.length<=n;
 const int = (a,b) => v => Number.isSafeInteger(v) && v>=a && v<=b;
@@ -23,6 +23,11 @@ const partial = obj(Object.fromEntries(Object.entries(sf).map(([k,f])=>[k,opt(f)
 const player = obj({id,name:str(100),characterId:one(CHARACTER_IDS),team,ready:bool,pingMs:int(0,2000)});
 const room = obj({code,mapId:sf.mapId,mode:sf.mode,players:int(0,16),maxPlayers:int(2,16),hostName:str(100)});
 const map = obj({id:sf.mapId,name:str(100),maxPlayers:int(2,16)});
+const finite=(a,b)=>v=>Number.isFinite(v) && v>=a && v<=b;
+const coord=finite(-10000,100000),velocity=finite(-10000,10000),slot=int(0,15),seq=int(0,65535),flags=int(0,15);
+const motionRow=v=>Array.isArray(v) && v.length===7 &&
+  [slot,coord,coord,velocity,velocity,flags,seq].every((f,i)=>f(v[i]));
+const spawn=obj({slot,id,name:str(100),characterId:one(CHARACTER_IDS),team,x:coord,y:coord});
 const schemas = {
   hello:{v:int(0,65535),name:str(200),characterId:str(64),resumeToken:opt(str(128))},
   welcome:{playerId:id,resumeToken:str(128),serverTime:time,limits:obj({maxPlayers:int(2,16)}),maps:arr(map,32)},
@@ -30,7 +35,12 @@ const schemas = {
   room_create:{settings},room_join:{code},quick_match:{},room_list:{rooms:opt(arr(room,20))},
   joined:{code,youId:id},room_leave:{},lobby_state:{code,state:one(['lobby','countdown','running']),hostId:id,settings,players:arr(player,16),serverTime:time},
   ready:{ready:bool},team_swap:{team:one(['blue','red'])},settings_update:{settings:partial},
-  kick:{playerId:id},start:{},return_lobby:{},match_state:{state:one(['lobby','countdown','running']),endsAt:opt(time)},
+  kick:{playerId:id},start:{},return_lobby:{},match_state:{state:one(['lobby','countdown','running','waiting','ended']),endsAt:opt(time)},
+  state:{q:seq,x:coord,y:coord,vx:velocity,vy:velocity,f:flags},
+  snap:{n:int(0,Number.MAX_SAFE_INTEGER),s:time,p:arr(motionRow,16)},
+  match_start:{mapId:sf.mapId,serverTime:time,startAt:time,endsAt:time,settings,players:arr(spawn,16)},
+  player_left:{slot},
+  respawn_request:{},place:{x:coord,y:coord,why:one(['respawn','correction']),q:seq},
   error:{code:one(ERRORS),fatal:opt(bool),reason:opt(one(['not_enough_players','team_empty','not_all_ready']))}
 };
 export function validate(msg) {

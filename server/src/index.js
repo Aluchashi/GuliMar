@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {WebSocketServer,WebSocket} from 'ws';
 import {decode,encode,PROTOCOL_VERSION} from '../../shared/protocol.js';
-import {LIMITS} from '../../shared/config.js';
+import {LIMITS,MOTION} from '../../shared/config.js';
 import {MAP_CATALOG} from '../../shared/constants.js';
 import {CHARACTER_IDS} from '../../shared/characters.js';
 import {sanitizeName} from '../../shared/names.js';
@@ -12,6 +12,7 @@ import {allowedOrigin,clientIp} from './origin.js';
 import {TokenBucket} from './limits.js';
 import {RoomManager} from './rooms.js';
 import {log} from './log.js';
+import {MotionSessions} from './motion.js';
 
 export function createServer(config=readConfig()) {
   const sockets=new Set(), pending=new Map();
@@ -22,6 +23,10 @@ export function createServer(config=readConfig()) {
     send(p,{t:'error',code,...(fatal?{fatal:true}:{})});
     if(fatal) p.ws.close(1008);
   };
+  const motion=new MotionSessions(send,{log,onEnd:r=>{
+    for(const p of r.players) send(p,{t:'match_state',state:'ended'});
+    rooms.finish(r);
+  }});
   const rooms=new RoomManager(config,(r,removed)=>{
     if(!r && removed) {error(removed,'room_not_found');return;}
     if(!r || pending.has(r.code)) return;
@@ -37,7 +42,7 @@ export function createServer(config=readConfig()) {
         }
       }
     },LIMITS.lobbyCoalesceMs));
-  },log);
+  },log,{start:r=>motion.start(r),leave:(r,p)=>motion.leave(r,p),stop:r=>motion.stop(r)});
   const server=http.createServer((req,res)=>{
     const origin=req.headers.origin;
     if(origin && allowedOrigin(origin,config)) {res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');}
@@ -60,7 +65,8 @@ export function createServer(config=readConfig()) {
     wss.handleUpgrade(req,socket,head,ws=>wss.emit('connection',ws,req,ip));
   });
   wss.on('connection',(ws,req,ip)=>{
-    const p={ws,ip,room:null,lastPong:Date.now(),bucket:new TokenBucket(),badJoins:[],blockedUntil:0,violations:0};
+    const p={ws,ip,room:null,lastPong:Date.now(),bucket:new TokenBucket(),
+      stateBucket:new TokenBucket(Date.now(),MOTION.stateMessagesPerSecond,MOTION.stateBurst),badJoins:[],blockedUntil:0,violations:0};
     sockets.add(p);log('connect',{origin:req.headers.origin||''});
     const helloTimer=setTimeout(()=>{if(!p.id) error(p,'bad_state',true);},LIMITS.helloMs);
     ws.on('pong',()=>{p.lastPong=Date.now();});
@@ -70,10 +76,12 @@ export function createServer(config=readConfig()) {
     });
     ws.on('message',(data,isBinary)=>{
       try {
-        if(!p.bucket.take()) {
+        const parsed=isBinary?{ok:false}:decode(data.toString('utf8'));
+        if(parsed.ok && parsed.value.t==='state') {
+          if(!p.stateBucket.take()) return;
+        } else if(!p.bucket.take()) {
           error(p,'rate_limited',++p.violations>1);return;
         }
-        const parsed=isBinary?{ok:false}:decode(data.toString('utf8'));
         if(!parsed.ok) {error(p,'bad_message');return;}
         const m=parsed.value;
         if(!p.id) {
@@ -97,6 +105,8 @@ export function createServer(config=readConfig()) {
           }
           return;
         }
+        if(m.t==='state') {motion.receive(rooms.rooms.get(p.room),p,m);return;}
+        if(m.t==='respawn_request') {motion.respawn(rooms.rooms.get(p.room),p);return;}
         if(m.t==='room_list' && m.rooms===undefined) {send(p,{t:'room_list',rooms:rooms.list()});return;}
         let err;
         if(['room_create','room_join','quick_match'].includes(m.t)) {
@@ -129,15 +139,20 @@ export function createServer(config=readConfig()) {
   },LIMITS.heartbeatMs);
   heartbeat.unref();
   function shutdown() {
+    motion.shutdown();
     clearInterval(heartbeat);for(const t of pending.values()) clearTimeout(t);
     for(const r of rooms.rooms.values()) clearTimeout(r.timer);
     for(const p of sockets) {error(p,'server_restart');p.ws.close(1001);}
     server.close();wss.close();
   }
-  return {server,rooms,shutdown};
+  return {server,rooms,motion,shutdown};
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const config=readConfig(), app=createServer(config);
+  if(process.send) process.on('message',m=>{
+    if(m?.type==='metrics') process.send({type:'metrics',id:m.id,motion:app.motion.stats(),
+      memory:process.memoryUsage(),cpu:process.cpuUsage()});
+  });
   app.server.on('error',()=>{log('error',{message:'server startup failed'});process.exitCode=1;});
   app.server.listen(config.port,'0.0.0.0',()=>log('listening',{port:app.server.address().port}));
   process.on('SIGTERM',()=>app.shutdown());process.on('SIGINT',()=>app.shutdown());

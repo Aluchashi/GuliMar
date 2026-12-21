@@ -15,7 +15,7 @@ function extract(m) {
     const p={x:b.x+b.w*j/13,y:b.y-12,generated:true};
     if(p.x>0 && p.x<m.w && p.y>0 && !inside(p)) candidates.push(p);
   }
-  while(points.length<12 && candidates.length) {
+  while(points.length<16 && candidates.length) {
     candidates.sort((a,b)=>distance(b)-distance(a));
     const p=candidates.shift();
     if(distance(p)>1) points.push(p);
@@ -27,7 +27,7 @@ function extract(m) {
   function teamPoints(left) {
     const pool=points.concat(candidates).filter(p=>(p.x<m.w/2)===left);
     const result=[];
-    while(pool.length && result.length<6) {
+    while(pool.length && result.length<8) {
       pool.sort((a,b)=>spread(b)-spread(a));
       const p=pool.shift();
       if(spread(p)>1) result.push(p);
@@ -39,7 +39,7 @@ function extract(m) {
   solids.forEach((a,i)=>solids.slice(i+1).forEach((b,j)=>{
     if(a.x<b.x+b.w && a.x+a.w>b.x && a.y<b.y+b.h && a.y+a.h>b.y) legacyOverlaps.push([i,i+1+j]);
   }));
-  return {id:m.id,name:m.name,width:m.w,height:m.h,maxPlayers:12,solids,
+  return {id:m.id,name:m.name,width:m.w,height:m.h,maxPlayers:16,solids,
     spawns:{ffa:points,blue:teamPoints(true),red:teamPoints(false)},
     pickups:m.fuels.filter(p=>!inside(p)).map(p=>({type:'fuel',...p,respawnSec:30})),
     flagSpawn:generated(flagSpawn),killZones:m.hazards,legacyOverlaps};

@@ -28,6 +28,7 @@ async function page(url,debugPort) {
   let seq=0;const pending=new Map();
   ws.onmessage=e=>{
     const m=JSON.parse(e.data),p=pending.get(m.id);
+    if(m.method==='Runtime.exceptionThrown') console.error('Browser exception',m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
     if(p) {pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}
   };
   const call=(method,params={})=>new Promise((resolve,reject)=>{
@@ -39,6 +40,7 @@ async function page(url,debugPort) {
     if(r.exceptionDetails) throw Error(r.exceptionDetails.text);
     return r.result.value;
   };
+  await call('Runtime.enable');
   return {ws,call,evaluate};
 }
 const app=createServer(readConfig({ALLOW_NO_ORIGIN:'1'})),web=createWebServer();
@@ -67,6 +69,9 @@ try {
     await until(()=>p.evaluate("document.querySelector('.on-clock-debug pre')?.textContent.includes('jitter')"));
   }
   const [a,b]=pages;
+  for(const p of pages) {
+    await p.evaluate("Object.defineProperty(document,'hidden',{configurable:true,get:()=>false});document.dispatchEvent(new Event('visibilitychange'))");
+  }
   await a.evaluate("document.querySelectorAll('.on-tabs button')[1].click();document.querySelector('.on-form').requestSubmit()");
   const code=await until(()=>a.evaluate("document.querySelector('.on-room-code')?.textContent"));
   await b.evaluate("document.querySelectorAll('.on-tabs button')[2].click()");
@@ -84,9 +89,27 @@ try {
   await b.evaluate("[...document.querySelectorAll('.on-body button')].find(b=>b.textContent==='তৈরি').click()");
   await until(()=>a.evaluate("[...document.querySelectorAll('.on-body button')].some(b=>b.textContent==='শুরু করো' && !b.disabled)"));
   await a.evaluate("[...document.querySelectorAll('.on-body button')].find(b=>b.textContent==='শুরু করো').click()");
-  await until(()=>b.evaluate("!!document.querySelector('.on-countdown')"));
-  await until(()=>b.evaluate("[...document.querySelectorAll('.on-body h2')].some(n=>n.textContent==='ম্যাচ শুরু হয়েছে')"),12000);
-  await a.evaluate("[...document.querySelectorAll('.on-body button')].find(b=>b.textContent==='লবিতে ফিরি').click()");
+  await until(()=>a.evaluate("!!window.guliDebug.state()?.online"));
+  await until(()=>b.evaluate("!!window.guliDebug.state()?.online"));
+  await until(()=>a.evaluate("window.guliDebug.state().online.view.now()>=window.guliDebug.state().online.info.startAt"),12000);
+  const spawns=await a.evaluate("window.guliDebug.state().online.info.players.map(p=>[p.x,p.y])");
+  if(JSON.stringify(spawns[0])===JSON.stringify(spawns[1])) throw Error('Duplicate spawns');
+  const x=await a.evaluate("window.guliDebug.state().player.x");
+  await a.evaluate("window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyD',key:'d',bubbles:true}))");
+  try {
+    for(let i=0;i<40;i++) {await a.evaluate("window.guliDebug.sim(1/60,1)");await sleep(20);}
+    await until(()=>a.evaluate("Math.abs(window.guliDebug.state().player.x-("+x+"))>10"),6000);
+    await until(()=>b.evaluate("window.guliDebug.state().online.view.avatars().some(p=>Math.abs(p.x-("+x+"))>10)"),6000);
+  } finally {
+    await a.evaluate("window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyD',key:'d',bubbles:true}))");
+  }
+  await until(()=>b.evaluate("window.guliDebug.state().online.view.avatars().length>0"));
+  const moved=await a.evaluate("window.guliDebug.state().player.x");
+  if(moved===x) {
+    console.error('Movement diagnostics',await a.evaluate("({elapsed:guliDebug.state().elapsed,active:guliDebug.state().online.active,now:guliDebug.state().online.view.now(),start:guliDebug.state().online.info.startAt,hidden:document.hidden,paused:!document.querySelector('#pause-screen').classList.contains('hidden'),x:guliDebug.state().player.x,y:guliDebug.state().player.y})"));
+    throw Error('Local movement did not advance');
+  }
+  await a.evaluate("document.querySelector('#match-pause').click();[...document.querySelectorAll('.on-pause-actions button')].find(b=>b.textContent==='লবিতে ফিরি').click()");
   await until(()=>b.evaluate("!!document.querySelector('.on-player')"));
   await a.evaluate("[...document.querySelectorAll('.on-body button')].find(b=>b.textContent==='বের করো').click();document.querySelector('.on-dialog .on-btn:last-child').click()");
   await until(()=>b.evaluate("document.querySelector('.on-message')?.textContent.includes('বের করে দেওয়া')"));

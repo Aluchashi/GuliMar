@@ -1,5 +1,7 @@
 .on-root {position:fixed;inset:0;z-index:10000;background:radial-gradient(ellipse at top,#0e8d6b,#04382f);color:#fff4dc;font-family:"Hind Siliguri",sans-serif;display:flex;flex-direction:column;padding:clamp(8px,2vw,24px);gap:8px;box-sizing:border-box;overflow:hidden}
 .on-root * {box-sizing:border-box}
+.on-root.in-match {display:none}
+.online-scene #joy-aim,.online-scene .tacts,.online-scene #pickup-prompt {display:none!important}
 .on-header,.on-row,.on-tabs,.on-me,.on-player {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .on-header {justify-content:space-between;flex-shrink:0}
 .on-header h2,.on-root h3,.on-root p {margin:0}
@@ -33,5 +35,7 @@
 .on-message {min-height:1em;color:#ffc93c;flex-shrink:0}
 .on-clock-debug {position:absolute;right:8px;bottom:8px;z-index:2;background:#0b2a24;color:#fff4dc;padding:6px 10px;border-radius:8px;font:12px monospace}
 .on-clock-debug pre {margin:4px 0;white-space:pre-wrap}
+.on-pause-actions {display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.on-match-notice {position:fixed;inset:0;z-index:9000;display:grid;place-items:center;background:#04382f88;color:#fff4dc;font:700 36px sans-serif;pointer-events:none}
 .ping-good {color:#006a4e}.ping-mid {color:#805300}.ping-bad {color:#b3162a}
 @media(max-height:420px) {.on-root {padding:6px;gap:4px}.on-body {gap:4px}.on-portrait,.on-portrait canvas {width:32px;height:32px}}

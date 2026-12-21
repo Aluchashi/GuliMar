@@ -1,5 +1,6 @@
 import {NetClient} from './net.js';
 import {createClockDebug} from './clock-debug.js';
+import {MotionView} from './motion-view.js';
 import {loadRemoteConfig,compareVersions,developmentOverride,APP_VERSION} from '../../config.js';
 import {DEFAULT_SETTINGS,MAP_CATALOG,MODES,TIME_LIMITS,SCORE_LIMITS} from '../../shared/constants.js';
 import {CHARACTER_IDS} from '../../shared/characters.js';
@@ -26,7 +27,7 @@ const select=(values,value)=>{
   s.value=String(value);return s;
 };
 let root,net,screen='online',tab=0,youId='',room=null,rooms=[],message='',refreshTimer,clockTimer,modal,identity,openSerial=0,status='idle',settingsEditing=false;
-let debugPanel,debugTimer;
+let debugPanel,debugTimer,sceneView,pauseActions,matchNotice;
 const clearTimers=()=>{clearInterval(refreshTimer);clearInterval(clockTimer);clearInterval(debugTimer);debugPanel=null;};
 function closeModal() {
   const editing=settingsEditing;
@@ -34,7 +35,38 @@ function closeModal() {
   if(editing && root) render();
 }
 function close() {
-  ++openSerial;clearTimers();closeModal();net?.close();net=null;root?.remove();root=null;room=null;
+  ++openSerial;stopScene();clearTimers();closeModal();net?.close();net=null;root?.remove();root=null;room=null;
+}
+function stopScene() {
+  if(!sceneView) return;
+  sceneView.close();sceneView=null;pauseActions?.remove();pauseActions=null;
+  matchNotice?.remove();matchNotice=null;
+  window.guliDebug?.stopOnlineScene();root?.classList.remove('in-match');
+}
+function beginScene(info) {
+  stopScene();
+  sceneView=new MotionView(info,youId,net);
+  if(!window.guliDebug?.startOnlineScene(info,youId,sceneView)) {
+    sceneView.close();sceneView=null;toast('ম্যাপ খোলা যায়নি');send('room_leave');return;
+  }
+  root.classList.add('in-match');screen='match';
+  const card=document.querySelector('#pause-screen .fh-card');
+  if(!card) return;
+  pauseActions=el('div',undefined,'on-pause-actions');
+  const confirmAction=(text,fn)=>{
+    pauseActions.replaceChildren(el('p',text),button('নিশ্চিত করো',fn),button('বাতিল',()=>installPauseActions()));
+  };
+  function installPauseActions() {
+    pauseActions.replaceChildren(button('ম্যাচ ছাড়ো',()=>confirmAction('ম্যাচ ছাড়বে?',()=>{
+      send('room_leave');stopScene();room=null;screen='online';render();
+    })));
+    if(room?.hostId===youId) pauseActions.append(button('লবিতে ফিরি',()=>send('return_lobby')));
+  }
+  installPauseActions();card.append(pauseActions);
+}
+function waitingNotice() {
+  if(matchNotice) return;
+  matchNotice=el('div','অপেক্ষা...','on-match-notice');document.body.append(matchNotice);
 }
 function back() {
   if(modal) {closeModal();return;}
@@ -234,16 +266,26 @@ function bind(url) {
   net.addEventListener('joined',e=>{youId=e.detail.youId;screen='lobby';message='';render();});
   net.addEventListener('room_list',e=>{rooms=e.detail.rooms;if(screen==='online' && tab===0 && status==='ready') renderList();});
   net.addEventListener('lobby_state',e=>{
-    room=e.detail;clockOffset=room.serverTime-Date.now();screen=room.state==='lobby'?'lobby':'match';
+    room=e.detail;if(room.state==='lobby') stopScene();
+    clockOffset=room.serverTime-Date.now();screen=room.state==='lobby'?'lobby':'match';
     if(!settingsEditing) render();
   });
-  net.addEventListener('match_state',e=>{endsAt=e.detail.endsAt||0;screen=e.detail.state==='lobby'?'lobby':'match';if(!settingsEditing) render();});
+  net.addEventListener('match_start',e=>beginScene(e.detail));
+  net.addEventListener('snap',e=>sceneView?.receive(e.detail));
+  net.addEventListener('place',e=>{if(sceneView) window.guliDebug?.placeOnlinePlayer(e.detail);});
+  net.addEventListener('player_left',e=>sceneView?.left(e.detail.slot));
+  net.addEventListener('match_state',e=>{
+    const m=e.detail;endsAt=m.endsAt||0;
+    if(m.state==='waiting') {waitingNotice();return;}
+    if(m.state==='ended') {stopScene();message='সময় শেষ';return;}
+    screen=m.state==='lobby'?'lobby':'match';if(!settingsEditing) render();
+  });
   net.addEventListener('error',e=>{
     const m=e.detail;
     if(m.code==='kicked' || (m.code==='room_not_found' && room)) {room=null;screen='online';closeModal();render();}
     toast(errors[m.reason]||errors[m.code]||m.code);
   });
-  net.addEventListener('disconnected',()=>{room=null;screen='online';closeModal();});
+  net.addEventListener('disconnected',()=>{stopScene();room=null;screen='online';closeModal();});
   refreshTimer=setInterval(()=>{
     if(status==='ready' && screen==='online' && tab===0) send('room_list');
     const chip=root?.querySelector('.on-chip');if(chip && status==='ready') chip.textContent='সংযুক্ত · '+net.rtt+' ms';
@@ -279,9 +321,9 @@ export async function openOnline() {
 }
 window.addEventListener('guli-online-open',openOnline);
 window.addEventListener('keydown',e=>{
-  if(root && e.key==='Escape') {e.preventDefault();e.stopImmediatePropagation();back();}
+  if(root && !sceneView && e.key==='Escape') {e.preventDefault();e.stopImmediatePropagation();back();}
 },true);
-window.guliOnlineBack=()=>{if(!root) return false;back();return true;};
+window.guliOnlineBack=()=>{if(!root || sceneView) return false;back();return true;};
 function syncOffline() {
   const card=document.querySelector('[data-mode="online"]');if(!card) return;
   card.disabled=!navigator.onLine;card.classList.toggle('soon',!navigator.onLine);

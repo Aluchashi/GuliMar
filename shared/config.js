@@ -4,3 +4,8 @@ export const LIMITS = Object.freeze({
   failedJoins:10, joinWindowMs:60000, lobbyIdleMs:1800000,
   lobbyCoalesceMs:50, pingBroadcastMs:3000
 });
+export const MOTION = Object.freeze({
+  serverTickHz:30,snapshotHz:15,stateSendHz:20,stateIdleHz:5,
+  viewW:1280,viewH:720,maxExtrapolationMs:150,backpressureBytes:65536,
+  stateMessagesPerSecond:30,stateBurst:60
+});

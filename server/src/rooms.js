@@ -3,8 +3,8 @@ import {CODE_ALPHABET,DEFAULT_SETTINGS,MAP_CATALOG,COUNTDOWN_SECONDS} from '../.
 import {validate} from '../../shared/protocol.js';
 import {LIMITS} from '../../shared/config.js';
 export class RoomManager {
-  constructor(config,notify=()=>{},log=()=>{}) {
-    this.config=config;this.notify=notify;this.log=log;this.rooms=new Map();
+  constructor(config,notify=()=>{},log=()=>{},hooks={}) {
+    this.config=config;this.notify=notify;this.log=log;this.hooks=hooks;this.rooms=new Map();
   }
   settings(raw,count=0,clamp=false) {
     const s={...raw}, map=MAP_CATALOG.find(m=>m.id===s.mapId);
@@ -58,14 +58,19 @@ export class RoomManager {
     const r=this.rooms.get(p.room);p.room=null;p.ready=false;p.team=null;
     if(!r) return;
     r.players=r.players.filter(x=>x!==p);
+    this.hooks.leave?.(r,p);
     if(!r.players.length) {this.close(r,'empty');return;}
     if(r.hostId===p.id) {r.hostId=r.players[0].id;r.players[0].ready=true;}
     if(r.state==='countdown') {clearTimeout(r.timer);r.state='lobby';}
     this.touch(r);
   }
   close(r,reason) {
-    clearTimeout(r.timer);this.rooms.delete(r.code);
+    clearTimeout(r.timer);this.hooks.stop?.(r);this.rooms.delete(r.code);
     this.log('room_closed',{code:r.code,reason});
+  }
+  finish(r) {
+    clearTimeout(r.timer);this.hooks.stop?.(r);r.state='lobby';
+    r.players.forEach(p=>p.ready=p.id===r.hostId);this.touch(r);
   }
   startReason(r) {
     if(r.players.length<2) return 'not_enough_players';
@@ -79,7 +84,7 @@ export class RoomManager {
     if(['kick','settings_update','start','return_lobby'].includes(msg.t) && !host) return 'not_host';
     if(msg.t==='return_lobby') {
       if(r.state==='lobby') return 'bad_state';
-      clearTimeout(r.timer);r.state='lobby';r.players.forEach(x=>x.ready=x.id===r.hostId);
+      this.finish(r);return null;
     } else {
       if(r.state!=='lobby') return 'bad_state';
       if(msg.t==='ready') {if(host) return 'bad_state';p.ready=msg.ready;}
@@ -102,7 +107,7 @@ export class RoomManager {
         const reason=this.startReason(r);
         if(reason) {send(p,{t:'error',code:'cannot_start',reason});return null;}
         r.state='countdown';r.endsAt=Date.now()+COUNTDOWN_SECONDS*1000;
-        r.timer=setTimeout(()=>{if(r.state==='countdown'){r.state='running';this.touch(r);}},COUNTDOWN_SECONDS*1000);
+        r.timer=setTimeout(()=>{if(r.state==='countdown'){r.state='running';this.hooks.start?.(r);this.touch(r);}},COUNTDOWN_SECONDS*1000);
       } else return 'bad_state';
     }
     this.touch(r);return null;

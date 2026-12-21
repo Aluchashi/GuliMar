@@ -11,7 +11,8 @@
     "server": "node --watch server/src/index.js",
     "test:integration": "node --test integration/*.test.mjs",
     "maps:validate": "node scripts/validate-map.mjs",
-    "web": "node scripts/dev-web.cjs"
+    "web": "node scripts/dev-web.cjs",
+    "loadtest": "node scripts/loadtest.js"
   },
   "engines": {
     "node": ">=24"
