@@ -28,6 +28,13 @@
   white-space: nowrap; font: 700 clamp(11px, 2.2vh, 14px) "Hind Siliguri", sans-serif;
   padding: 4px 10px; border-radius: 999px; background: rgba(4, 27, 24, .45); color: #d7f3e8;
 }
+.on-lang {
+  white-space: nowrap; font: 800 clamp(11px, 2.2vh, 14px) "Hind Siliguri", sans-serif;
+  padding: 4px 10px; border-radius: 999px; border: 2px solid rgba(255, 201, 60, .7);
+  background: rgba(4, 27, 24, .45); color: #ffc93c; cursor: pointer;
+}
+.on-lang:hover { background: #ffc93c; color: #0b2a24; }
+.on-lang:active { transform: translateY(1px); }
 .on-me {
   display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 150px;
   font: 700 clamp(12px, 2.4vh, 16px) "Hind Siliguri", sans-serif;

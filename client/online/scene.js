@@ -8,7 +8,7 @@
    online matches look like offline matches. */
 globalThis.createGuliOnlineScene=function(ctx) {
   const {getState,setState,setMap,setWorld,maps,character,step,keys,touch,isTouch,
-    resetInput,resume,syncPause,camera,effects,clamp,canvas,viewSize,label,mouse,mouseMoved,play,bn,
+    resetInput,resume,syncPause,camera,effects,clamp,canvas,viewSize,label,mouse,mouseMoved,play,bn,reducedMotion,
     // Shared rendering pulled in from game.js so online + offline look identical.
     PAL,FONT_DISP,FONT_BODY,panel,roundRect,
     drawCharacter,makeRig,updateRig,rigSprings,portraitCanvas,
@@ -72,7 +72,7 @@ globalThis.createGuliOnlineScene=function(ctx) {
         aimFor(s,p);
         p.left=Math.cos(p.aim)<0;
         let move=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0);
-        if(isTouch && Math.abs(touch.moveX)>.24) move=touch.moveX;
+        if(isTouch && touch.moveX!==0) move=touch.moveX;
         const jet=keys.KeyW||keys.Space||keys.ArrowUp||(isTouch && touch.jet);
         step(p,move,jet,dt);effects(dt);
         v.applyCarrierPenalty(p,dt);
@@ -103,7 +103,9 @@ globalThis.createGuliOnlineScene=function(ctx) {
   function remoteRig(r) {
     let rg=remoteRigs.get(r.slot);
     if(!rg) { rg=makeRig(); remoteRigs.set(r.slot,rg); }
-    const dt=1/60;
+    const now=performance.now();
+    const dt=rg.lastFrame==null ? 1/60 : Math.min(.1,Math.max(0,(now-rg.lastFrame)/1000));
+    rg.lastFrame=now;
     const f=r.f|0, grounded=!!(f&2), jetting=!!(f&4);
     rg.t+=dt;rg.blinkT-=dt;
     if(rg.blinkT<=0) {rg.blink=0.13;rg.blinkT=2.2+Math.random()*2.8;}
@@ -116,6 +118,7 @@ globalThis.createGuliOnlineScene=function(ctx) {
     else if(!grounded) anim='jump';
     else if(Math.abs(r.vx||0)>45) anim='run';
     rg.anim=anim;
+    GuliMovement.advancePose(rg,anim,dt,reducedMotion());
     if(anim==='death') rg.deadT=(rg.deadT||0)+dt; else rg.deadT=0;
     if(anim==='run') rg.runPh+=dt*(7+9*Math.min(1,Math.abs(r.vx||0)/250));
     else rg.runPh+=dt*1.5;

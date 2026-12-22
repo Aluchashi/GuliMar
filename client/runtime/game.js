@@ -87,9 +87,15 @@
     reducedMotion: motionQuery.matches, storage: () => localStorage
   });
   const Settings = preferences.settings;
+  const meter = window.GuliPerformance.createMeter();
+  const performanceBadge = document.getElementById('performance-indicator');
+  function syncPerformanceBadge() {
+    if (performanceBadge) performanceBadge.hidden = !Settings.showPerformance || !state || paused || rotatePaused || document.hidden;
+  }
   const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
   function bnDigits(v) { return String(v).replace(/[0-9]/g, (d) => BN_DIGITS[+d]); }
-  const saveProfile = preferences.save;
+  let applyAudio = () => {};
+  const saveProfile = () => { preferences.save(); applyAudio(); };
   saveProfile();
   document.body.classList.toggle('reduced-motion', Settings.reducedMotion);
 
@@ -136,7 +142,14 @@
   };
   const GUN_HIT = { x: HUD_CARDS.ammo.x + 5, y: HUD_CARDS.ammo.y + 5, w: 188, h: 50 };
   const NADE_HIT = { x: HUD_CARDS.ammo.x + 198, y: HUD_CARDS.ammo.y + 5, w: 84, h: 50 };
-  const HUD_SCALE = 1.35;
+  let HUD_SCALE = 1.35;
+  function applyVisualSettings() {
+    HUD_SCALE = 1.35 * Math.min(1.15, Settings.uiScale);
+    document.body.classList.toggle('high-contrast', Settings.highContrast);
+    document.body.classList.toggle('color-assist', Settings.colorAssist);
+    document.documentElement.style.setProperty('--ui-scale', String(Settings.uiScale));
+  }
+  applyVisualSettings();
   function resizeViewport() {
     const aspect = innerWidth / Math.max(1, innerHeight);
     VIEW_W = aspect >= 1 ? Math.round(Math.max(1280, 720 * aspect)) : 1280;
@@ -260,6 +273,7 @@
     init() {
       if (this.ac) {
         if (this.ac.state === 'suspended') this.ac.resume();
+        applyAudio();
         return;
       }
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -282,6 +296,7 @@
         const g = this.ac.createGain(); g.gain.value = 0;
         src.connect(f); f.connect(g); g.connect(this.master); src.start();
         this.jetGain = g;
+        applyAudio();
       } catch (err) {
         this.ac = null;
       }
@@ -342,13 +357,23 @@
       }
     },
   };
+  const music = window.GuliMusic.createMusic();
+  applyAudio = () => {
+    Sound.muted = Settings.muted;
+    if (Sound.master && Sound.ac) {
+      Sound.master.gain.setTargetAtTime(Settings.muted ? 0 : .28 * Settings.effectsVolume, Sound.ac.currentTime, .04);
+    }
+    music.sync(Sound.ac, Settings.musicVolume, Settings.muted, document.hidden);
+  };
+  document.addEventListener('visibilitychange', applyAudio);
+  applyAudio();
 
   // ---------- Input ----------
   const keys = Object.create(null);
   const mouse = { sx: VIEW_W / 2, sy: VIEW_H / 2, x: 0, y: 0, down: false, prevDown: false };
   let mouseMoveT = -1e9;
   const touch = {
-    moveX: 0, moveY: 0, jetBtn: false, jet: false,
+    moveX: 0, moveY: 0, moveJet: false, jetBtn: false, jet: false,
     fire: false, aimActive: false, aimAng: 0, aimMag: 0,
   };
 
@@ -643,8 +668,10 @@
   }, { passive: false });
 
   // ---------- Touch controls: move joystick (left), aim+fire joystick (right), action buttons ----------
+  const joystickResets = [];
   function resetTouchInput() {
-    touch.moveX = 0; touch.moveY = 0; touch.jetBtn = false; touch.jet = false;
+    joystickResets.forEach(reset => reset());
+    touch.moveX = 0; touch.moveY = 0; touch.moveJet = false; touch.jetBtn = false; touch.jet = false;
     touch.fire = false; touch.aimActive = false; touch.aimMag = 0;
     document.querySelectorAll('#touch .tjoy').forEach((el) => {
       el.classList.remove('on');
@@ -664,7 +691,7 @@
   function onTouchBtn(k, down) {
     if (k === 'jet') {
       touch.jetBtn = down;
-      touch.jet = down || touch.moveY < -0.52;
+      touch.jet = down || touch.moveJet;
       return;
     }
     if (!down || !state || state.over || !state.player || state.player.dead) return;
@@ -685,11 +712,10 @@
       const r = el.getBoundingClientRect();
       const dx = e.clientX - (r.left + r.width / 2);
       const dy = e.clientY - (r.top + r.height / 2);
-      const m = Math.hypot(dx, dy);
-      const cl = Math.min(1, m / JOY_R);
-      const nx = m > 0.001 ? dx / m : 0, ny = m > 0.001 ? dy / m : 0;
-      if (knob) knob.style.transform = 'translate(' + (nx * cl * JOY_R).toFixed(1) + 'px, ' + (ny * cl * JOY_R).toFixed(1) + 'px)';
-      onMove(nx * cl, ny * cl, cl, false);
+      const radius = id === 'joy-move' ? GuliMovement.radius(r) : JOY_R;
+      const v = GuliMovement.vector(dx, dy, radius);
+      if (knob) knob.style.transform = 'translate(' + (v.x * radius).toFixed(1) + 'px, ' + (v.y * radius).toFixed(1) + 'px)';
+      onMove(v.x, v.y, v.magnitude, false);
     };
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -705,13 +731,17 @@
       e.preventDefault();
       apply(e);
     });
-    const end = (e) => {
-      if (pid === null || e.pointerId !== pid) return;
+    const reset = () => {
+      if (pid === null) return;
+      const captured = pid;
       pid = null;
+      try { if (el.hasPointerCapture(captured)) el.releasePointerCapture(captured); } catch (_) {}
       el.classList.remove('on');
       if (knob) knob.style.transform = 'translate(0px, 0px)';
       onMove(0, 0, 0, true);
     };
+    joystickResets.push(reset);
+    const end = (e) => { if (e.pointerId === pid) reset(); };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
     el.addEventListener('lostpointercapture', end);
@@ -719,13 +749,13 @@
   }
   setupJoystick('joy-move', (x, y, mag, reset) => {
     if (reset) {
-      touch.moveX = 0; touch.moveY = 0;
+      touch.moveX = 0; touch.moveY = 0; touch.moveJet = false;
       touch.jet = touch.jetBtn;
       return;
     }
-    touch.moveX = Math.abs(x) > 0.24 ? x : 0;
-    touch.moveY = y;
-    touch.jet = touch.jetBtn || y < -0.52;
+    const sample = GuliMovement.moveSample(x, y, touch.moveJet);
+    touch.moveX = sample.moveX; touch.moveY = sample.moveY; touch.moveJet = sample.moveJet;
+    touch.jet = touch.jetBtn || touch.moveJet;
   });
   setupJoystick('joy-aim', (x, y, mag, reset) => {
     if (reset) {
@@ -1462,7 +1492,7 @@
     const kLeft = keys['KeyA'] || keys['ArrowLeft'];
     const kRight = keys['KeyD'] || keys['ArrowRight'];
     let move = (kRight ? 1 : 0) - (kLeft ? 1 : 0);
-    if (IS_TOUCH && Math.abs(touch.moveX) > 0.24) move = touch.moveX;
+    if (IS_TOUCH && touch.moveX !== 0) move = touch.moveX;
     const jet = keys['KeyW'] || keys['Space'] || keys['ArrowUp'] || (IS_TOUCH && touch.jet);
 
     // Aim: right aim joystick (touch) > mouse (when recently moved) > gentle auto-aim on phones.
@@ -2564,21 +2594,13 @@
   }
 
   function updateCamera(dt) {
-    const p = state.player;
-    const cam = state.camera;
-    // Ease toward the render scale for the zoom level picked by the zoom button.
     const level = state.zoomTarget != null ? state.zoomTarget : 4;
-    const zt = zoomScaleForLevel(level);
-    if (state.zoom == null) state.zoom = zt;
-    state.zoom += (zt - state.zoom) * Math.min(1, 12 * dt);
-    if (Math.abs(zt - state.zoom) < 0.0004) state.zoom = zt;
-    const z = clamp(state.zoom, 0.4, 2.6);
-    const vw = VIEW_W / z, vh = VIEW_H / z;
-    const tx = clamp(p.x - vw / 2, 0, Math.max(0, WORLD.w - vw));
-    const ty = clamp(p.y - vh / 2 + 40, 0, Math.max(0, WORLD.h - vh));
-    const k = Math.min(1, 7 * dt);
-    cam.x += (tx - cam.x) * k;
-    cam.y += (ty - cam.y) * k;
+    state.zoom = GuliCamera.follow({
+      camera: state.camera, player: state.player, world: WORLD,
+      viewW: VIEW_W, viewH: VIEW_H, zoom: state.zoom,
+      zoomTarget: zoomScaleForLevel(level), maxSpeed: MOVE_MAX,
+      reducedMotion: Settings.reducedMotion
+    }, dt);
   }
 
   // ---------- Main update ----------
@@ -3313,6 +3335,7 @@
       t: Math.random() * 10, anim: 'idle', runPh: Math.random() * 4,
       blinkT: 1.5 + Math.random() * 2.5, blink: 0,
       meleeP: -1, recoil: 0, flash: 0, deadT: 0, spawnT: 0,
+      pose: {run: 0, fly: 0, jump: 0},
       slack: [0, 0, 0, 0], slackV: [0, 0, 0, 0],
     };
   }
@@ -3349,6 +3372,7 @@
     else if (Math.abs(f.vx) > 45) anim = 'run';
     if (state && state.countdown > 0 && !f.forceAnim) anim = 'idle';
     r.anim = anim;
+    GuliMovement.advancePose(r, anim, dt, Settings.reducedMotion);
 
     if (anim === 'death') r.deadT += dt; else if (!f.dead) r.deadT = 0;
     if (anim === 'run') r.runPh += dt * (7 + 9 * Math.min(1, Math.abs(f.vx) / MOVE_MAX));
@@ -3628,28 +3652,23 @@
     const anim = r.anim, t = r.t, sl = r.slack;
 
     let bob = 0, thF = 0, thB = 0, shF = 0.05, shB = 0.05, armSw = 0, rot = -0.001, lift = 0;
-    if (anim === 'run') {
-      bob = -Math.abs(Math.sin(r.runPh)) * 1.1;
-      const s = Math.sin(r.runPh);
-      thF = s * 0.75; thB = -s * 0.75;
-      shF = Math.max(0, -s) * 0.9 + 0.05; shB = Math.max(0, s) * 0.9 + 0.05;
-      armSw = -s * 0.5;
-    } else if (anim === 'fly') {
-      bob = Math.sin(t * 12) * 0.4;
-      thF = 0.55; shF = 0.95; thB = 0.9; shB = 0.8;
-      armSw = 0.35;
-    } else if (anim === 'jump') {
-      thF = 0.3; shF = 0.35; thB = -0.25; shB = 0.45;
-      armSw = -0.25;
-    } else if (anim === 'death') {
+    if (anim === 'death') {
       const q = Math.min(1, r.deadT / 0.4);
       rot = -1.4 * q * q;
       lift = Math.sin(q * Math.PI) * 3.5;
       armSw = 0.8;
       thF = 0.25; thB = -0.15;
     } else {
-      bob = Math.sin(t * 2.4) * 0.55;
-      armSw = Math.sin(t * 2.4) * 0.06;
+      const pose = r.pose || {run:0, fly:0, jump:0};
+      const run = pose.run, fly = pose.fly, jump = pose.jump;
+      const idle = Math.max(0, 1 - run - fly - jump);
+      const s = Math.sin(r.runPh);
+      bob = -Math.abs(s) * 1.1 * run + Math.sin(t * 12) * 0.4 * fly + Math.sin(t * 2.4) * 0.55 * idle;
+      thF = s * 0.75 * run + 0.55 * fly + 0.3 * jump;
+      thB = -s * 0.75 * run + 0.9 * fly - 0.25 * jump;
+      shF = 0.05 + Math.max(0, -s) * 0.9 * run + 0.9 * fly + 0.3 * jump;
+      shB = 0.05 + Math.max(0, s) * 0.9 * run + 0.75 * fly + 0.4 * jump;
+      armSw = -s * 0.5 * run + 0.35 * fly - 0.25 * jump + Math.sin(t * 2.4) * 0.06 * idle;
     }
 
     const aimL = wrapPi(facing > 0 ? aim : Math.PI - aim);
@@ -4146,8 +4165,16 @@
     ctx.fillStyle = 'rgba(11,42,36,0.14)';
     roundRect(bx, fc.y + 7, bw, 19, 7); ctx.fill();
     if (hpPct > 0) {
-      ctx.fillStyle = hpPct > 0.5 ? PAL.greenLt : hpPct > 0.25 ? PAL.yellow : PAL.red;
+      ctx.fillStyle = Settings.highContrast ? '#005a45' : hpPct > 0.5 ? PAL.greenLt : hpPct > 0.25 ? PAL.yellow : PAL.red;
       roundRect(bx, fc.y + 7, Math.max(8, bw * hpPct), 19, 7); ctx.fill();
+      if (Settings.colorAssist) {
+        ctx.save(); roundRect(bx, fc.y + 7, Math.max(8, bw * hpPct), 19, 7); ctx.clip();
+        ctx.strokeStyle = 'rgba(255,244,220,.48)'; ctx.lineWidth = 2;
+        for (let x = bx; x < bx + bw * hpPct + 20; x += 9) {
+          ctx.beginPath(); ctx.moveTo(x, fc.y + 7); ctx.lineTo(x - 14, fc.y + 26); ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
     label('প্রাণ', bx + 8, fc.y + 17, '700 12px ' + FONT_BODY, PAL.cream, PAL.ink, 3);
     label(String(Math.max(0, Math.ceil(p.hp))), bx + bw - 7, fc.y + 17, '800 15px ' + FONT_DISP, PAL.cream, PAL.ink, 3, 'right');
@@ -4158,6 +4185,14 @@
     if (fuelPct > 0) {
       ctx.fillStyle = PAL.yellow;
       roundRect(bx, fc.y + 30, Math.max(6, bw * fuelPct), 13, 5); ctx.fill();
+      if (Settings.colorAssist) {
+        ctx.save(); roundRect(bx, fc.y + 30, Math.max(6, bw * fuelPct), 13, 5); ctx.clip();
+        ctx.fillStyle = '#65441a';
+        for (let x = bx + 4; x < bx + bw * fuelPct; x += 9) {
+          ctx.beginPath(); ctx.arc(x, fc.y + 36, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
     }
     label('জ্বালানি', bx + 8, fc.y + 37, '700 11px ' + FONT_BODY, PAL.ink, PAL.yellow, 0);
 
@@ -4574,7 +4609,23 @@
   }
 
   // ---------- Small map preview art for the menu cards ----------
+  const thumbCache = new WeakMap();
+  function cachedMapThumb(m, width, height) {
+    let sizes = thumbCache.get(m);
+    if (!sizes) { sizes = new Map(); thumbCache.set(m, sizes); }
+    const key = width + 'x' + height + ':' + (window.GuliLang?.lang || 'bn');
+    if (!sizes.has(key)) {
+      const cv = document.createElement('canvas');
+      cv.width = width; cv.height = height;
+      renderMapThumb(cv, m);
+      sizes.set(key, cv);
+    }
+    return sizes.get(key);
+  }
   function drawMapThumb(cv, m) {
+    cv.getContext('2d').drawImage(cachedMapThumb(m, cv.width, cv.height), 0, 0);
+  }
+  function renderMapThumb(cv, m) {
     const t = cv.getContext('2d');
     const W = cv.width, H = cv.height;
     if (window.GULI_MAPART && window.GULI_MAPART.thumbnail) { window.GULI_MAPART.thumbnail(t, m, W, H); return; }
@@ -4583,6 +4634,19 @@
     stops.forEach((c, i) => g.addColorStop(i / Math.max(1, stops.length - 1), c));
     t.fillStyle = g; t.fillRect(0, 0, W, H);
     t.strokeStyle = '#0b2a24'; t.lineWidth = 6; t.strokeRect(0, 0, W, H);
+  }
+  let warmingThumbs = false;
+  function warmMapThumbs() {
+    if (warmingThumbs) return;
+    warmingThumbs = true;
+    let index = 0;
+    const idle = fn => window.requestIdleCallback ? window.requestIdleCallback(fn) : setTimeout(fn, 1200);
+    const work = () => {
+      if (state || !document.getElementById('home-screen') || index >= MAPS.length) { warmingThumbs = false; return; }
+      cachedMapThumb(MAPS[index++], 320, 180);
+      idle(work);
+    };
+    idle(work);
   }
 
   // ---------- Menu popups (help, settings, credits) ----------
@@ -4679,10 +4743,32 @@
   function openSettings(inGame) {
     const inMatch = !!(inGame && state && !state.over);
     openModal('সেটিংস', `
+      <div class="setrow"><span>ভাষা</span><button class="chip" id="set-language" data-language-toggle type="button"></button></div>
+      <div class="setrow profile-name-row">
+        <label for="set-name">খেলোয়াড়ের নাম</label>
+        <input id="set-name" type="text" autocomplete="off" />
+        <button class="chip" id="set-name-save" type="button">সেভ</button>
+      </div>
+      <p class="rules" id="set-name-status" role="status"></p>
       <div class="setrow">
         <span>শব্দ</span>
         <button class="chip ${Settings.muted ? '' : 'on'}" id="set-sound">${Settings.muted ? 'বন্ধ' : 'চালু'}</button>
       </div>
+      <div class="setrow"><label for="set-effects">সাউন্ড ইফেক্ট</label>
+        <input id="set-effects" type="range" min="0" max="100" value="${Math.round(Settings.effectsVolume * 100)}" />
+        <b id="set-effects-val">${Math.round(Settings.effectsVolume * 100)}%</b></div>
+      <div class="setrow"><label for="set-music">মিউজিক</label>
+        <input id="set-music" type="range" min="0" max="100" value="${Math.round(Settings.musicVolume * 100)}" />
+        <b id="set-music-val">${Math.round(Settings.musicVolume * 100)}%</b></div>
+      <div class="setrow"><label for="set-ui">ইন্টারফেসের আকার</label>
+        <input id="set-ui" type="range" min="85" max="125" step="5" value="${Math.round(Settings.uiScale * 100)}" />
+        <b id="set-ui-val">${Math.round(Settings.uiScale * 100)}%</b></div>
+      <div class="setrow"><span>উচ্চ কনট্রাস্ট</span>
+        <button class="chip ${Settings.highContrast ? 'on' : ''}" id="set-contrast" aria-pressed="${Settings.highContrast}">${Settings.highContrast ? 'চালু' : 'বন্ধ'}</button></div>
+      <div class="setrow"><span>রঙ চিনতে সহায়তা</span>
+        <button class="chip ${Settings.colorAssist ? 'on' : ''}" id="set-color" aria-pressed="${Settings.colorAssist}">${Settings.colorAssist ? 'চালু' : 'বন্ধ'}</button></div>
+      <div class="setrow"><span>FPS ইন্ডিকেটর</span>
+        <button class="chip ${Settings.showPerformance ? 'on' : ''}" id="set-performance" aria-pressed="${Settings.showPerformance}">${Settings.showPerformance ? 'চালু' : 'বন্ধ'}</button></div>
       <div class="setrow setrow-sens">
         <span>নিশানার সংবেদনশীলতা</span>
         <button class="chip" id="set-sens-down" aria-label="কমাও">−</button>
@@ -4697,6 +4783,43 @@
       <button class="btn alt control-layout-btn" id="set-controls" type="button">কন্ট্রোল প্যানেল সাজাও</button>
       ${inMatch ? '<button class="btn alt" id="set-leave" style="margin-top:14px;width:100%;font-size:22px">গেম থেকে বের হও</button>' : ''}`, (m) => {
       const sb = m.querySelector('#set-sound');
+      window.GuliLang?.bindToggle(m.querySelector('#set-language'));
+      const perfButton = m.querySelector('#set-performance');
+      perfButton.addEventListener('click', () => {
+        Settings.showPerformance = !Settings.showPerformance;
+        perfButton.textContent = Settings.showPerformance ? 'চালু' : 'বন্ধ';
+        perfButton.classList.toggle('on', Settings.showPerformance);
+        perfButton.setAttribute('aria-pressed', String(Settings.showPerformance));
+        meter.reset(); saveProfile();
+      });
+      const nameInput = m.querySelector('#set-name');
+      nameInput.value = Settings.name;
+      const saveName = () => {
+        const name = cleanName(nameInput.value);
+        const status = m.querySelector('#set-name-status');
+        if (!name) { status.textContent = 'একটি নাম লেখো।'; return; }
+        Settings.name = name; nameInput.value = name; saveProfile();
+        status.textContent = 'নাম সেভ হয়েছে।';
+      };
+      m.querySelector('#set-name-save').addEventListener('click', saveName);
+      nameInput.addEventListener('change', saveName);
+      nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); saveName(); } });
+      for (const [id, key, divisor] of [['effects','effectsVolume',100], ['music','musicVolume',100], ['ui','uiScale',100]]) {
+        const input = m.querySelector('#set-' + id);
+        input.addEventListener('input', () => {
+          Settings[key] = Number(input.value) / divisor;
+          m.querySelector('#set-' + id + '-val').textContent = input.value + '%';
+          applyVisualSettings(); saveProfile();
+        });
+      }
+      for (const [id, key] of [['contrast','highContrast'], ['color','colorAssist']]) {
+        const button = m.querySelector('#set-' + id);
+        button.addEventListener('click', () => {
+          Settings[key] = !Settings[key]; button.textContent = Settings[key] ? 'চালু' : 'বন্ধ';
+          button.classList.toggle('on', Settings[key]); button.setAttribute('aria-pressed', String(Settings[key]));
+          applyVisualSettings(); saveProfile();
+        });
+      }
       m.querySelector('#set-controls').addEventListener('click', () => {
         if (window.GuliControlLayout) {
           m.className = 'modal hidden';
@@ -4785,6 +4908,7 @@
     chipEl.appendChild(portraitCanvas(charById(Settings.character), 40, true));
       const nm = document.createElement('span');
       nm.id = 'chip-name';
+      nm.dataset.noTranslate = '';
       nm.textContent = Settings.name;
       chipEl.appendChild(nm);
       const host = document.querySelector('.menu .hero') || document.body;
@@ -5092,6 +5216,7 @@
     overlayBody.innerHTML = `
       <div class="home" id="home-screen">
         <div class="home-tools" role="group" aria-label="আরও">
+          <button class="ibtn" id="lang-btn" data-language-toggle type="button"></button>
           <button class="ibtn" id="help-btn" type="button" title="লিখিত নিয়ম" aria-label="লিখিত নিয়ম">?</button>
           <button class="ibtn" id="history-btn" type="button" title="ম্যাচের ইতিহাস" aria-label="ম্যাচের ইতিহাস">▤</button>
           <button class="ibtn" id="credits-btn" type="button" title="এবাউট" aria-label="এবাউট">★</button>
@@ -5100,6 +5225,10 @@
         <div class="home-logo">${BRAND_SVG}</div>
         <button class="btn home-start" id="start-btn" type="button">খেলা শুরু</button>
         <button class="home-tour-btn" id="tour-btn" type="button"><span class="ht-ico" aria-hidden="true">▶</span>কীভাবে খেলে? গেমটা ঘুরে দেখো</button>
+        <div class="home-practice">
+          <button class="home-tour-btn" id="practice-btn" type="button">${window.GuliPractice?.showPrompt() ? 'নতুন? চলার অনুশীলন' : 'চলার অনুশীলন আবার করো'}</button>
+          ${window.GuliPractice?.showPrompt() ? '<button class="practice-prompt-dismiss" type="button">এখন নয়</button>' : ''}
+        </div>
         <div class="home-left">
           <button class="avatar-card avatar-open" id="avatar-open" type="button" aria-label="অ্যাভাটার ও নাম বদলাও">
             <span class="ac-port" id="ac-port"></span>
@@ -5111,11 +5240,17 @@
     overlay.classList.remove('hidden');
 
     document.getElementById('avatar-open').addEventListener('click', () => { uiSound(); openSelect(true); });
+    window.GuliLang?.bindToggle(document.getElementById('lang-btn'));
     syncAvatar();
     syncSoundBtn();
 
     document.getElementById('start-btn').addEventListener('click', () => { uiSound(); openModes(); });
     document.getElementById('tour-btn').addEventListener('click', () => { uiSound(); openTour(0); });
+    document.getElementById('practice-btn').addEventListener('click', () => { uiSound(); window.GuliPractice?.open(); });
+    document.querySelector('.practice-prompt-dismiss')?.addEventListener('click', e => {
+      window.GuliPractice?.dismissPrompt(); e.currentTarget.remove();
+      document.getElementById('practice-btn').textContent = 'চলার অনুশীলন আবার করো';
+    });
     document.getElementById('help-btn').addEventListener('click', () => { uiSound(); openHelp(); });
     document.getElementById('history-btn').addEventListener('click', () => { uiSound(); openHistory(); });
     document.getElementById('credits-btn').addEventListener('click', () => { uiSound(); openCredits(); });
@@ -5126,6 +5261,7 @@
     });
     document.getElementById('settings-btn').addEventListener('click', () => { uiSound(); openSettings(); });
     showChip(false);
+    warmMapThumbs();
   }
 
   // ---------- Name + Character select screen ----------
@@ -5396,6 +5532,7 @@
     if (r.flash > 0) r.flash -= dt;
     if (r.recoil > 0) r.recoil = Math.max(0, r.recoil - dt * 10);
     r.anim = f.jetting ? 'fly' : (mode === 'run' ? 'run' : 'idle');
+    GuliMovement.advancePose(r, r.anim, dt, Settings.reducedMotion);
     if (r.anim === 'run') r.runPh += dt * (8 + 9 * Math.min(1, Math.abs(f.vx) / MOVE_MAX));
     else r.runPh += dt * 1.5;
     if (mode === 'melee') {
@@ -5536,10 +5673,12 @@
     showChip(false);
     uiSound();
     showLoading('তৈরি হচ্ছে…');
-    setTimeout(() => {
-      newMatch(selectedMap);
-      hideLoading();
-    }, 50);
+    // Let the loading overlay paint before synchronous map preparation.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const started = performance.now();
+      try { newMatch(selectedMap); }
+      finally { meter.recordLoad(started, performance.now()); hideLoading(); }
+    }));
   }
 
   function endMatch() {
@@ -5550,8 +5689,17 @@
   }
 
   // ---------- Loop ----------
-  let last = performance.now(), lastMenuRender = 0;
+  let last = performance.now(), lastMenuRender = 0, languageDirty = false;
+  window.addEventListener('guli-language-change', () => { languageDirty = true; });
   function frame(now) {
+    syncPerformanceBadge();
+    if (state && !paused && !rotatePaused && !document.hidden && Settings.showPerformance) {
+      const reading = meter.sample(now);
+      if (reading && performanceBadge) {
+        const load = meter.loadMs === null ? '' : ' · Load ' + Math.round(meter.loadMs) + ' ms';
+        performanceBadge.textContent = Math.round(reading.fps) + ' FPS · ' + reading.frameMs.toFixed(1) + ' ms' + load;
+      }
+    } else meter.reset();
     let dt = (now - last) / 1000;
     last = now;
     // Limit each simulation step while preserving elapsed time on slower frames.
@@ -5562,8 +5710,9 @@
       update(step);
       dt -= step;
     }
-    if (state ? !paused : now - lastMenuRender >= 33) {
+    if (languageDirty || (state ? !paused : now - lastMenuRender >= 33)) {
       render();
+      languageDirty = false;
       if (!state) lastMenuRender = now;
     }
     requestAnimationFrame(frame);
@@ -5574,6 +5723,7 @@
     getState:()=>state,setState:s=>{state=s;},setMap:m=>{map=m;},setWorld:w=>{WORLD=w;},
     maps:MAPS,character:charById,step:stepFighter,keys,touch,isTouch:IS_TOUCH,
     resetInput:resetTouchInput,resume:forceResume,syncPause:syncPauseButton,camera:updateCamera,
+    reducedMotion:()=>Settings.reducedMotion,
     effects:updateEffects,clamp,canvas:ctx,viewSize:()=>({w:VIEW_W,h:VIEW_H}),drawLabel:label,mouse,mouseMoved:()=>performance.now()-mouseMoveT,play:n=>Sound.play(n),bn:bnDigits,
     // Shared offline art/HUD helpers so the online scene draws the same look.
     label,PAL,FONT_DISP,FONT_BODY,panel,roundRect,drawCharacter,makeRig,updateRig,rigSprings,portraitCanvas,

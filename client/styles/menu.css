@@ -104,6 +104,7 @@
 .home-tools .ibtn:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
 .home-tools .ibtn svg { width: 54%; height: 54%; display: block; }
 .home-tools #sound-btn[aria-pressed="true"] { background: #e6ded0; color: var(--red-dk); }
+.home-tools #lang-btn { font-family: "Hind Siliguri", sans-serif; font-size: clamp(12px, 2.6cqh, 18px); font-weight: 800; letter-spacing: .02em; }
 
 .home-left {
   position: absolute;

@@ -1,0 +1,58 @@
+:root { --ui-scale: 1; }
+.profile-name-row { flex-wrap: wrap; }
+.profile-name-row input {
+  flex: 1 1 110px;
+  min-width: 0;
+  padding: .35em .55em;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: #fff8e9;
+  color: var(--ink);
+  font: inherit;
+  user-select: text;
+}
+#set-name-status:empty { display: none; }
+.modal .sheet { font-size: calc(16px * var(--ui-scale)); }
+.modal .setrow { font-size: calc(16px * var(--ui-scale)); flex-wrap: wrap; }
+.modal .chip, .modal .btn { font-size: inherit; }
+.modal .mbody .rules { font-size: calc(15px * var(--ui-scale)); }
+.home-tour-btn, .home-start {
+  font-size: clamp(calc(13px * var(--ui-scale)), calc(3cqh * var(--ui-scale)), calc(23px * var(--ui-scale)));
+}
+.home-start {
+  font-size: clamp(calc(20px * var(--ui-scale)), calc(5.2cqh * var(--ui-scale)), calc(42px * var(--ui-scale)));
+}
+.modes-title, .setup-title, .mode-name, .mname, .msub, .mode-sub {
+  zoom: var(--ui-scale);
+}
+.high-contrast #game { filter: contrast(1.2) brightness(1.06); }
+.high-contrast .modal .sheet, .high-contrast .practice-card {
+  background: #fff9e9;
+  color: #09231b;
+  border-color: #09231b;
+}
+.high-contrast .home-tour-btn, .high-contrast .settings-btn {
+  background: #09231b;
+  color: #fff9e9;
+  border: 2px solid #fff9e9;
+}
+.high-contrast :focus-visible { outline: 3px solid #e45b00; outline-offset: 3px; }
+.color-assist .chip.on { border: 3px double currentColor; }
+.color-assist .chip.on::after { content: ' ✓'; }
+.performance-indicator {
+  position: fixed;
+  z-index: 6;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 9px;
+  border: 1px solid #a9d1bd;
+  border-radius: 8px;
+  background: rgba(7, 32, 25, .82);
+  color: #fff4dc;
+  font: 600 12px/1.4 var(--font-body);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.performance-indicator[hidden] { display: none; }

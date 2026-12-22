@@ -39,6 +39,12 @@ const icon=name=>`<span class="on-ico" aria-hidden="true"><svg viewBox="0 0 24 2
 const el=(tag,text,cls)=>{
   const n=document.createElement(tag);if(text!==undefined) n.textContent=text;if(cls) n.className=cls;return n;
 };
+const playerName=(name,cls,prefix='',suffix='')=>{
+  const wrap=el('span',undefined,cls), raw=el('span',name);
+  raw.dataset.noTranslate='';
+  wrap.append(prefix,raw,suffix);
+  return wrap;
+};
 const button=(text,fn,disabled=false,ico='')=>{
   const b=el('button',undefined,'on-btn');b.type='button';b.disabled=disabled;
   if(ico) b.insertAdjacentHTML('beforeend',icon(ico));
@@ -154,10 +160,13 @@ function shell(title) {
   const backBtn=button('ফিরে যাও',back,false,'back');backBtn.classList.add('on-back');
   header.append(backBtn,el('h2',title,'on-title'));
   const right=el('div',undefined,'on-header-right');
+  const language=el('button',undefined,'on-lang');
+  window.GuliLang?.bindToggle(language);
+  right.append(language);
   const chip=el('span',status==='ready'?'সংযুক্ত · '+(net?.rtt||0)+' ms':
     ({waking:'সার্ভার জাগছে...',reconnecting:'আবার কানেক্ট হচ্ছে...',connecting:'কানেক্ট হচ্ছে...',handshaking:'যাচাই হচ্ছে...'}[status]||'কানেকশন নেই'),'on-chip');
   right.append(chip);
-  if(identity) {const me=el('span',undefined,'on-me');me.append(portrait(identity.characterId),el('span',identity.name,'on-me-name'));right.append(me);}
+  if(identity) {const me=el('span',undefined,'on-me');const name=el('span',identity.name,'on-me-name');name.dataset.noTranslate='';me.append(portrait(identity.characterId),name);right.append(me);}
   header.append(right);
   root.append(header);
   const body=el('main',undefined,'on-body');root.append(body);
@@ -331,7 +340,7 @@ function renderQuickLobby(body) {
   for(const p of room.players) {
     const item=el('div',undefined,'on-player'+(p.id===youId?' self':''));
     if(p.team) item.classList.add(p.team);
-    item.append(portrait(p.characterId),el('span',p.name+(p.id===youId?' (তুমি)':''),'on-pname'),el('span',p.offline?'অফলাইন':'অনলাইন',p.offline?'on-pstat ping-bad':'on-pstat ping-good'));
+    item.append(portrait(p.characterId),playerName(p.name,'on-pname','',p.id===youId?' (তুমি)':''),el('span',p.offline?'অফলাইন':'অনলাইন',p.offline?'on-pstat ping-bad':'on-pstat ping-good'));
     list.append(item);
   }
   const actions=el('div',undefined,'on-actions');
@@ -359,7 +368,7 @@ function renderLobby(body) {
     for(const p of room.players.filter(p=>!team || p.team===team)) {
       const item=el('div',undefined,'on-player'+(p.id===youId?' self':''));
       if(team) item.classList.add(team);
-      item.append(portrait(p.characterId),el('span',(p.id===room.hostId?'♛ ':'')+p.name,'on-pname'),
+      item.append(portrait(p.characterId),playerName(p.name,'on-pname',p.id===room.hostId?'♛ ':''),
         el('span',p.offline?'অফলাইন':(p.ready?'✓ তৈরি':'তৈরি নয়'),'on-pstat '+(p.offline?'ping-bad':'')),
         el('span',p.offline?'':p.pingMs+' ms',p.pingMs<80?'ping-good':p.pingMs<160?'ping-mid':'ping-bad'));
       if(host && p.id!==youId) item.append(button('বের করো',()=>{
@@ -409,7 +418,7 @@ function renderResults(body) {
     const p=lastPlayers.find(x=>x.slot===slot)||{name:'',characterId:'durjoy'};
     const mvp=i===0 && (score>0 || rows.length===1);
     const teamTag=p.team==='blue'?'নীল ':p.team==='red'?'লাল ':'';
-    const name=el('span',(mvp?'★ ':'')+(teamMode&&teamTag?'['+teamTag.trim()+'] ':'')+p.name);
+    const name=playerName(p.name,'', (mvp?'★ ':'')+(teamMode&&teamTag?'['+teamTag.trim()+'] ':''));
     table.append(row([String(i+1),portrait(p.characterId),name,String(score),String(kills),String(deaths),Math.round((holdMs||0)/1000)+' সে.'],slot===sceneSlot()?'self':''));
   });
   body.append(table);

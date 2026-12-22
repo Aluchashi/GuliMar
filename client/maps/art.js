@@ -117,6 +117,7 @@ window.GULI_MAPART = (function () {
   STYLES.bld = function (c, bl, t) {
     const x = bl.x, y = bl.y, w = bl.w, h = bl.h;
     const body = bl.body || '#b9764a', trim = bl.trim || '#f0d9b0', seed = bl.seed || 1;
+    if (!window.GuliDhakaDetails?.facade(c, bl, t)) {
     // body with side shade + light edge
     c.fillStyle = body; c.fillRect(x, y, w, h);
     c.fillStyle = 'rgba(0,0,0,0.16)'; c.fillRect(x + w * 0.84, y, w * 0.16, h);
@@ -163,10 +164,12 @@ window.GULI_MAPART = (function () {
         }
       }
     }
+    }
     // roof parapet + trim
     c.fillStyle = trim; c.fillRect(x - 4, y - 4, w + 8, 12);
     c.fillStyle = 'rgba(0,0,0,0.22)'; c.fillRect(x - 4, y + 8, w + 8, 4);
     c.strokeStyle = INK; c.lineWidth = 3; c.strokeRect(x - 4, y - 4, w + 8, 12);
+    c.fillStyle = '#ffe19a'; c.fillRect(x + 2, y - 1, w - 4, 2);
     c.strokeStyle = INK; c.lineWidth = 3; c.strokeRect(x, y + 12, w, h - 12);
     // ground-floor bazaar arcade down to the road (visual only; the lane is walkable)
     const bot = y + h, base = bl.base || bot;
@@ -890,6 +893,7 @@ window.GULI_MAPART = (function () {
     const f = STYLES[bl.style];
     if (!f) return false;
     f(c, bl, t == null ? 0 : t);
+    if (curMap?.id === 'dhaka') window.GuliDhakaDetails?.prop(c, bl, t || 0);
     return true;
   }
 
@@ -1844,7 +1848,7 @@ window.GULI_MAPART = (function () {
     c.translate(ox, oy); c.scale(sc, sc);
     if (m.water) water(c, m, m, 0.6);
     sceneryBack(c, m, m, 0.6);
-    for (const bl of m.blocks) { const f = STYLES[bl.style]; if (f) f(c, bl, 0.6); }
+    for (const bl of m.blocks) block(c, bl, 0.6);
     gadgets(c, m, 0.6);
     sceneryFront(c, m, m, 0.6);
     c.restore();
